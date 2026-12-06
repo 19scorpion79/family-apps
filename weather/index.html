@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local Weather History</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a station almanac — plain, exact, quietly confident
+   IDEA: the observer's ledger: daily highs, lows, rain and snow, row by row
+   PICTURE: a wide temperature ribbon over its normal band, with precip bars beneath
+   COLOUR and TYPE: white ground, ink text, warm red highs, cool blue lows, teal precip; Libre Franklin
+   LAYOUT: controls in one strip, then figures, chart, ledger */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#121417);--ink:light-dark(#1a1d21,#e8eaed);--mute:light-dark(#5d6670,#9aa3ad);
+ --line:light-dark(#e3e6ea,#2a2f36);--band:light-dark(#eef1f4,#20252c);--card:light-dark(#f6f7f9,#191c21);
+ --hi:light-dark(#c8374a,#ff7a85);--lo:light-dark(#2a64b4,#6aa6ff);--pc:light-dark(#13879a,#3cc7d6);--acc:light-dark(#1a1d21,#e8eaed)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.05;margin:0 0 6px;font-weight:800;text-wrap:balance}
+h2{font-size:22px;margin:0 0 12px;font-weight:800}
+.mute{color:var(--mute)}.small{font-size:13px}
+input,select,button{font:inherit;font-size:16px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 12px}
+button{cursor:pointer;font-weight:600}button.pri{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+:focus-visible{outline:3px solid var(--lo);outline-offset:2px}
+.fig{position:relative;min-height:360px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{border-bottom:1px solid var(--line)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:14px}
+.row label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute);font-weight:600}
+#loc{width:min(320px,100%)}#station{max-width:100%;width:min(560px,100%)}
+.nowrow{align-items:end}
+#nowbar{background:var(--card);border-radius:10px;padding:10px 14px;min-width:min(260px,100%)}
+#nowbar b{display:block;font-size:26px;font-weight:800;line-height:1.15;white-space:nowrap}#nowbar span{font-size:13px;color:var(--mute)}
+.welcome{margin-top:14px;padding:12px 16px;border-radius:10px;background:var(--card);border-left:4px solid var(--lo);max-width:720px}
+.welcome[hidden]{display:none}
+#status{min-height:24px;margin-top:10px;font-size:14px}#status.err{color:var(--hi)}
+</style>
+<header class="band top"><div class="wrap">
+ <h1>Local weather history</h1>
+ <div class="mute">Daily observations from NOAA cooperative and airport stations, served by NOAA's Regional Climate Centers (ACIS).</div>
+ <form class="row" id="locform">
+  <label>Location<input id="loc" placeholder="City, State · ZIP · or lat, lon" autocomplete="off"></label>
+  <button class="pri" type="submit">Find stations</button>
+  <button type="button" id="geo">Use my location</button>
+ </form>
+ <div class="row nowrow"><label>Station<select id="station" disabled><option>Search a location first</option></select></label>
+  <div class="tile" id="nowbar" hidden><b>…</b><span>Today, live from the National Weather Service</span></div></div>
+ <div id="welcome" class="welcome" hidden><b>Where should we look?</b> Type a city and state (like “Denver, CO”) or a ZIP code and press <b>Find stations</b>, or tap <b>Use my location</b>. The page remembers your choice for next time.</div>
+ <div id="status" class="mute" role="status"></div>
+</div></header>
+
+<style>
+.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);padding:0 max(5vw,16px)}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:var(--mute);padding:10px 14px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
+.panel[hidden]{display:none}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:18px 0}
+.tile{background:var(--card);border-radius:10px;padding:12px 14px}
+.tile b{display:block;font-size:clamp(22px,3vw,28px);font-weight:800;line-height:1.15;white-space:nowrap}
+.tile span{font-size:13px;color:var(--mute)}
+.tile b.cardt{font-size:17px;white-space:normal;margin-bottom:2px}
+.emo td:not(:first-child),.emo th:not(:first-child){text-align:center}.emo td:not(:first-child){font-size:18px}
+/* comparison row: its own grid so the wide table always has room */
+.cmp{display:grid;gap:10px;margin:-8px 0 18px;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr) minmax(0,1fr)}
+.cmp.has-now{grid-template-columns:minmax(0,1fr) minmax(0,2.4fr) minmax(0,1fr) minmax(0,1fr)}
+#trendtile{overflow-x:auto}
+.ekey{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:14px;color:var(--mute);margin:-6px 0 22px;padding:10px 14px;border:1px solid var(--line);border-radius:10px}
+.ekey b{color:var(--ink);font-weight:600}.ekey span{white-space:nowrap}
+#dtiles{grid-template-columns:repeat(7,minmax(0,1fr))}
+@media(max-width:1060px){#dtiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:600px){#dtiles{grid-template-columns:repeat(2,minmax(0,1fr))}#dtiles>.tile:last-child{grid-column:1/-1}}
+@media(max-width:1060px){.cmp,.cmp.has-now{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#trendtile,#nowtile{grid-column:1/-1}}
+.trend{margin:6px 0 0;font-size:14px}.trend th,.trend td{padding:4px 6px;background:none}.trend th{position:static}
+@media(max-width:420px){.trend{font-size:13px}.trend th,.trend td{padding:4px 3px}}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mute);margin:4px 0 8px}
+.legend i{display:inline-block;width:14px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;line-height:1.4;box-shadow:0 4px 14px #0002;display:none;white-space:nowrap;z-index:2}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}
+th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute);font-weight:600;position:sticky;top:0;background:var(--bg)}
+.tbl{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-top:10px}
+.tbl table{margin:0}
+.hi{color:var(--hi)}.lo{color:var(--lo)}.pc{color:var(--pc)}.rec{font-weight:800}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:22px}
+.presets{display:flex;flex-wrap:wrap;gap:6px}.presets button{font-size:14px;min-height:36px;padding:4px 10px}
+</style>
+<nav class="tabs" role="tablist">
+ <button role="tab" id="t-range" aria-selected="true">Date range</button>
+ <button role="tab" id="t-day" aria-selected="false">On this day</button>
+</nav>
+
+<section class="band panel" id="p-range"><div class="wrap">
+ <form class="row" id="rform" style="margin-top:0">
+  <label>From<input type="date" id="sdate"></label>
+  <label>To<input type="date" id="edate"></label>
+  <button class="pri" type="submit">Get history</button>
+ </form>
+ <div class="presets" style="margin-top:10px">
+  <button type="button" data-p="30">Last 30 days</button><button type="button" data-p="90">Last 90 days</button>
+  <button type="button" data-p="ytd">This year</button><button type="button" data-p="ly">Last year</button><button type="button" data-p="365">Last 12 months</button>
+ </div>
+ <div id="rbody" hidden>
+  <div class="tiles" id="rtiles"></div>
+  <div class="legend"><span><i style="background:var(--hi)"></i>Daily high</span><span><i style="background:var(--lo)"></i>Daily low</span><span><i style="background:var(--band);height:10px"></i>1991–2020 normal range</span><span><i style="background:var(--pc)"></i>Precipitation (in)</span></div>
+  <div class="fig" id="rfig"><svg id="rchart"></svg><div class="tip" id="rtip"></div></div>
+  <div class="bar"><h2 style="margin:0">Daily ledger</h2><button type="button" id="csv">Download CSV</button></div>
+  <div class="tbl"><table id="rtable"></table></div>
+ </div>
+</div></section>
+
+<section class="band panel" id="p-day" hidden><div class="wrap">
+ <form class="row" id="dform" style="margin-top:0">
+  <label>Date<input type="date" id="ddate"></label>
+  <button class="pri" type="submit">Show every year</button>
+ </form>
+ <div id="dbody" hidden>
+  <div class="tiles" id="dtiles"></div>
+  <div class="cmp" id="dcmp"></div>
+  <div class="ekey" aria-label="Emoji key">
+   <b>Emoji key, compared with the average:</b>
+   <span>🔥 10°+ warmer</span><span>☀️ 5–10° warmer</span><span>😎 0–5° warmer</span><span>🧣 0–5° cooler</span><span>❄️ 5–10° cooler</span><span>🧊 10°+ cooler</span>
+  </div>
+  <div class="legend"><span><i style="background:var(--hi)"></i>High</span><span><i style="background:var(--lo)"></i>Low</span><span><i style="background:var(--mute);height:2px"></i>1991–2020 normal</span><span>Ringed dots are records</span></div>
+  <div class="fig" id="dfig"><svg id="dchart"></svg><div class="tip" id="dtip"></div></div>
+  <h2 style="margin-top:22px">Year by year</h2>
+  <div class="tbl"><table id="dtable"></table></div>
+ </div>
+</div></section>
+
+<footer class="band small mute"><div class="wrap">
+ Data: NOAA Regional Climate Centers' Applied Climate Information System (data.rcc-acis.org), the same source as the National Weather Service NOWData tool. Recent days may still be preliminary. Units: °F and inches; T = trace. Place search by Open-Meteo and Zippopotam.us.
+</div></footer>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const nice=s=>{const d=pd(s);return `${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`};
+const num=v=>{if(v==null)return null;if(v==='T')return 0.001;const f=parseFloat(v);return isNaN(f)?null:f};
+const fT=v=>v==null?'—':Math.round(v)+'°';
+const fP=v=>v==null?'—':(v>0&&v<0.005?'T':v.toFixed(2));
+const fS=v=>v==null?'—':(v>0&&v<0.05?'T':v.toFixed(1));
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const status=(m,err)=>{const s=$('#status');s.textContent=m||'';s.className=err?'err':'mute'};
+
+const STATES={al:'alabama',ak:'alaska',az:'arizona',ar:'arkansas',ca:'california',co:'colorado',ct:'connecticut',de:'delaware',fl:'florida',ga:'georgia',hi:'hawaii',id:'idaho',il:'illinois',in:'indiana',ia:'iowa',ks:'kansas',ky:'kentucky',la:'louisiana',me:'maine',md:'maryland',ma:'massachusetts',mi:'michigan',mn:'minnesota',ms:'mississippi',mo:'missouri',mt:'montana',ne:'nebraska',nv:'nevada',nh:'new hampshire',nj:'new jersey',nm:'new mexico',ny:'new york',nc:'north carolina',nd:'north dakota',oh:'ohio',ok:'oklahoma',or:'oregon',pa:'pennsylvania',ri:'rhode island',sc:'south carolina',sd:'south dakota',tn:'tennessee',tx:'texas',ut:'utah',vt:'vermont',va:'virginia',wa:'washington',wv:'west virginia',wi:'wisconsin',wy:'wyoming',dc:'district of columbia',pr:'puerto rico'};
+
+async function acis(ep,p){
+ const r=await fetch(`https://data.rcc-acis.org/${ep}?params=${encodeURIComponent(JSON.stringify(p))}`);
+ if(!r.ok)throw new Error(`NOAA ACIS returned ${r.status}`);
+ const j=await r.json();if(j.error)throw new Error(j.error);return j;
+}
+
+async function geocode(q){
+ q=q.trim();
+ const ll=q.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+ if(ll)return{name:`${(+ll[1]).toFixed(3)}, ${(+ll[2]).toFixed(3)}`,lat:+ll[1],lon:+ll[2]};
+ if(/^\d{5}$/.test(q)){
+  const r=await fetch(`https://api.zippopotam.us/us/${q}`);if(!r.ok)throw new Error(`ZIP ${q} not found`);
+  const p=(await r.json()).places[0];return{name:`${p['place name']}, ${p['state abbreviation']} ${q}`,lat:+p.latitude,lon:+p.longitude};
+ }
+ const [city,st='']=q.split(',').map(s=>s.trim());
+ const r=await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=30&language=en&format=json&countryCode=US`);
+ let res=((await r.json()).results)||[];
+ if(st){const s=st.toLowerCase(),full=STATES[s]||s;res=res.filter(x=>(x.admin1||'').toLowerCase()===full)}
+ if(!res.length)throw new Error(`Couldn't find “${q}”. Try “City, ST”, a ZIP code, or lat, lon.`);
+ const x=res[0];return{name:`${x.name}, ${x.admin1||''}`,lat:x.latitude,lon:x.longitude};
+}
+
+const miles=(a,b,c,d)=>{const R=3958.8,t=Math.PI/180,dl=(c-a)*t,dn=(d-b)*t;const h=Math.sin(dl/2)**2+Math.cos(a*t)*Math.cos(c*t)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+let STNS=[],STN=null,PLACE=null;
+
+async function findStations(lat,lon){
+ let list=[];
+ for(const d of [0.5,1,1.8]){
+  const bbox=[lon-d*1.3,lat-d,lon+d*1.3,lat+d].map(x=>x.toFixed(3)).join(',');
+  const j=await acis('StnMeta',{bbox,elems:'maxt,mint,pcpn,snow',meta:'name,sids,ll,valid_daterange,state'});
+  list=(j.meta||[]).filter(m=>m.ll&&m.sids&&m.valid_daterange&&m.valid_daterange[0]&&m.valid_daterange[0].length===2)
+   .map(m=>({name:m.name,state:m.state||'',sid:m.sids[0],lat:m.ll[1],lon:m.ll[0],start:m.valid_daterange[0][0],end:m.valid_daterange[0][1],dist:miles(lat,lon,m.ll[1],m.ll[0])}))
+   .sort((a,b)=>a.dist-b.dist);
+  if(list.length>=5)break;
+ }
+ return list.slice(0,25);
+}
+const recent=s=>(Date.now()-pd(s.end).getTime())/864e5<45;
+
+function fillStations(){
+ const sel=$('#station');
+ if(!STNS.length){sel.innerHTML='<option>No temperature stations found nearby</option>';sel.disabled=true;return}
+ sel.innerHTML=STNS.map((s,i)=>`<option value="${i}">${esc(s.name)}${s.state?', '+esc(s.state):''} · ${s.dist.toFixed(1)} mi · ${esc(s.start.slice(0,4))}–${recent(s)?'now':esc(s.end.slice(0,4))}</option>`).join('');
+ sel.disabled=false;
+ const best=STNS.findIndex(recent);sel.value=String(best<0?0:best);STN=STNS[+sel.value];
+}
+
+async function locate(place){
+ PLACE=place;$('#welcome').hidden=true;status(`Finding stations near ${place.name}…`);
+ fillNow('nowbar',false);
+ STNS=await findStations(place.lat,place.lon);fillStations();
+ if(!STN){status(`No NOAA temperature stations found near ${place.name}.`,true);return}
+ store.set('wh-loc',$('#loc').value);
+ status(`${STNS.length} stations near ${place.name}. Showing ${STN.name}${recent(STN)?'':' (no longer reporting)'}.`);
+ run();
+}
+function run(){ $('#t-day').getAttribute('aria-selected')==='true'?loadDay():loadRange() }
+
+/* ---------- date range ---------- */
+let R=null;
+function preset(p){
+ const t=new Date();t.setDate(t.getDate()-1);let s,e=new Date(t);
+ if(STN&&!recent(STN)){e=pd(STN.end)}
+ if(p==='ytd'){s=new Date(e.getFullYear(),0,1)}
+ else if(p==='ly'){s=new Date(e.getFullYear()-1,0,1);e=new Date(e.getFullYear()-1,11,31)}
+ else{s=new Date(e);s.setDate(s.getDate()-(+p)+1)}
+ $('#sdate').value=ymd(s);$('#edate').value=ymd(e);
+}
+
+async function loadRange(){
+ if(!STN)return;
+ let s=$('#sdate').value,e=$('#edate').value;
+ if(!s||!e){preset('30');s=$('#sdate').value;e=$('#edate').value}
+ if(s>e)[s,e]=[e,s];
+ if((pd(e)-pd(s))/864e5>366*15){status('Please pick a range of 15 years or less.',true);return}
+ if(e<STN.start||s>STN.end){status(`${STN.name} only has data from ${nice(STN.start)} to ${nice(STN.end)}.`,true);return}
+ status(`Loading ${nice(s)} – ${nice(e)} from ${STN.name}…`);
+ try{
+  const base={sid:STN.sid,sdate:s,edate:e};
+  const [obs,nrm]=await Promise.all([
+   acis('StnData',{...base,elems:['maxt','mint','pcpn','snow','snwd'].map(name=>({name})),meta:'name,ll,elev'}),
+   acis('StnData',{...base,elems:['maxt','mint','pcpn'].map(name=>({name,normal:'91'}))}).catch(()=>null)]);
+  const N={};(nrm&&nrm.data||[]).forEach(r=>N[r[0]]=r);
+  R={s,e,name:obs.meta&&obs.meta.name||STN.name,rows:obs.data.map(r=>{const n=N[r[0]]||[];return{d:r[0],hi:num(r[1]),lo:num(r[2]),p:num(r[3]),sn:num(r[4]),sd:num(r[5]),nhi:num(n[1]),nlo:num(n[2]),np:num(n[3])}})};
+  renderRange();status(`${R.name} · ${nice(s)} – ${nice(e)} · ${R.rows.length} days`);
+ }catch(err){status('Could not load data: '+err.message,true)}
+}
+
+function avg(a){a=a.filter(v=>v!=null);return a.length?a.reduce((x,y)=>x+y,0)/a.length:null}
+function sum(a){a=a.filter(v=>v!=null);return a.length?a.reduce((x,y)=>x+y,0):null}
+const dep=(v,n)=>v==null||n==null?'':` <span class="${v>=n?'hi':'lo'}">${v>=n?'+':'−'}${Math.abs(v-n).toFixed(1)}° vs normal</span>`;
+
+function renderRange(){
+ const r=R.rows;$('#rbody').hidden=false;
+ const ah=avg(r.map(x=>x.hi)),al=avg(r.map(x=>x.lo));
+ const nh=avg(r.filter(x=>x.hi!=null).map(x=>x.nhi)),nl=avg(r.filter(x=>x.lo!=null).map(x=>x.nlo));
+ const wh=r.filter(x=>x.hi!=null).reduce((a,b)=>!a||b.hi>a.hi?b:a,null);
+ const cl=r.filter(x=>x.lo!=null).reduce((a,b)=>!a||b.lo<a.lo?b:a,null);
+ const tp=sum(r.map(x=>x.p)),np=sum(r.filter(x=>x.p!=null).map(x=>x.np)),ts=sum(r.map(x=>x.sn));
+ const wet=r.filter(x=>x.p!=null&&x.p>=0.01).length;
+ const T=[
+  [fT(ah),'Average high'+dep(ah,nh)],[fT(al),'Average low'+dep(al,nl)],
+  [wh?fT(wh.hi):'—',wh?'Warmest · '+esc(nice(wh.d)):'Warmest'],[cl?fT(cl.lo):'—',cl?'Coldest · '+esc(nice(cl.d)):'Coldest'],
+  [tp==null?'—':tp.toFixed(2)+'″','Precipitation'+(np?` · <span class="pc">${Math.round(tp/np*100)}% of normal</span>`:'')],
+  [wet+' days','with ≥ 0.01″ precip'],[ts==null?'—':ts.toFixed(1)+'″','Snowfall']];
+ $('#rtiles').innerHTML=T.map(t=>`<div class="tile"><b>${t[0]}</b><span>${t[1]}</span></div>`).join('');
+ const h=['Date','High','Low','Normal','Dep.','Precip','Snow','Depth'];
+ $('#rtable').innerHTML=`<thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>`+r.slice().reverse().map(x=>{
+  const a=x.hi!=null&&x.lo!=null?(x.hi+x.lo)/2:null,na=x.nhi!=null&&x.nlo!=null?(x.nhi+x.nlo)/2:null,dv=a!=null&&na!=null?a-na:null;
+  return `<tr><td>${esc(nice(x.d))}</td><td class="hi">${fT(x.hi)}</td><td class="lo">${fT(x.lo)}</td><td class="mute">${x.nhi==null?'—':fT(x.nhi)+' / '+fT(x.nlo)}</td><td class="${dv==null?'':dv>=0?'hi':'lo'}">${dv==null?'—':(dv>=0?'+':'−')+Math.abs(dv).toFixed(1)}</td><td class="pc">${fP(x.p)}</td><td>${fS(x.sn)}</td><td>${x.sd==null?'—':Math.round(x.sd)}</td></tr>`}).join('')+'</tbody>';
+ drawRange();
+}
+
+function path(pts){let d='',pen=false;for(const p of pts){if(p==null){pen=false;continue}d+=(pen?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1);pen=true}return d}
+
+function drawRange(){
+ const s=$('#rchart');if(!R||$('#rbody').hidden)return;
+ const W=s.clientWidth,H=s.clientHeight,r=R.rows,n=r.length;if(!W)return;
+ const L=40,Rt=12,top=10,tH=H*0.66,pTop=tH+26,pH=H-pTop-24,w=W-L-Rt;
+ const vals=r.flatMap(x=>[x.hi,x.lo,x.nhi,x.nlo]).filter(v=>v!=null);if(!vals.length){s.innerHTML='';return}
+ const step=Math.max(...vals)-Math.min(...vals)>70?20:10;
+ const lo=Math.floor(Math.min(...vals)/step)*step,hi=Math.ceil(Math.max(...vals)/step)*step||lo+step;
+ const X=i=>L+(n===1?w/2:i*w/(n-1)),Y=v=>top+(hi-v)/(hi-lo||1)*(tH-top);
+ const mp=Math.max(0.5,...r.map(x=>x.p||0)),PY=v=>pTop+pH-v/mp*pH;
+ let g='';
+ for(let v=lo;v<=hi;v+=step)g+=`<line x1="${L}" x2="${W-Rt}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${v}°</text>`;
+ const nb=r.map((x,i)=>x.nhi!=null&&x.nlo!=null?i:-1).filter(i=>i>=0);
+ if(nb.length>1)g+=`<path d="M${nb.map(i=>X(i)+','+Y(r[i].nhi)).join('L')}L${nb.slice().reverse().map(i=>X(i)+','+Y(r[i].nlo)).join('L')}Z" fill="var(--band)"/>`;
+ const sw=n>400?1.2:2;
+ g+=`<path d="${path(r.map((x,i)=>x.hi==null?null:[X(i),Y(x.hi)]))}" fill="none" stroke="var(--hi)" stroke-width="${sw}" stroke-linejoin="round"/>`;
+ g+=`<path d="${path(r.map((x,i)=>x.lo==null?null:[X(i),Y(x.lo)]))}" fill="none" stroke="var(--lo)" stroke-width="${sw}" stroke-linejoin="round"/>`;
+ if(n<=62)r.forEach((x,i)=>{if(x.hi!=null)g+=`<circle cx="${X(i)}" cy="${Y(x.hi)}" r="2.6" fill="var(--hi)"/>`;if(x.lo!=null)g+=`<circle cx="${X(i)}" cy="${Y(x.lo)}" r="2.6" fill="var(--lo)"/>`});
+ const bw=Math.max(1,w/Math.max(n,1)*0.7);
+ g+=`<line x1="${L}" x2="${W-Rt}" y1="${pTop+pH}" y2="${pTop+pH}" stroke="var(--line)"/><text x="${L-6}" y="${pTop+8}" text-anchor="end" font-size="12" fill="var(--mute)">${mp.toFixed(1)}″</text>`;
+ r.forEach((x,i)=>{if(x.p)g+=`<rect x="${X(i)-bw/2}" y="${PY(x.p)}" width="${bw}" height="${Math.max(1,pTop+pH-PY(x.p))}" fill="var(--pc)"/>`});
+ const k=Math.max(2,Math.floor(w/(W<520?80:100))),long=n>400;
+ for(let j=0;j<k;j++){const i=Math.round(j*(n-1)/(k-1));const d=pd(r[i].d);
+  g+=`<text x="${X(i)}" y="${H-6}" text-anchor="${j===0?'start':j===k-1?'end':'middle'}" font-size="12" fill="var(--mute)">${long?MON[d.getMonth()]+" '"+String(d.getFullYear()).slice(2):MON[d.getMonth()]+' '+d.getDate()}</text>`}
+ g+=`<line id="rhl" y1="${top}" y2="${pTop+pH}" stroke="var(--mute)" stroke-dasharray="3 3" visibility="hidden"/>`;
+ s.innerHTML=g;
+ s.onpointermove=ev=>{const b=s.getBoundingClientRect(),px=ev.clientX-b.left;const i=Math.max(0,Math.min(n-1,Math.round((px-L)/w*(n-1))));const x=r[i];
+  const hl=$('#rhl');hl.setAttribute('x1',X(i));hl.setAttribute('x2',X(i));hl.setAttribute('visibility','visible');
+  const t=$('#rtip');t.innerHTML=`<b>${esc(nice(x.d))}</b><br><span class="hi">High ${fT(x.hi)}</span> · <span class="lo">Low ${fT(x.lo)}</span>${x.nhi!=null?`<br><span class="mute">Normal ${fT(x.nhi)} / ${fT(x.nlo)}</span>`:''}<br><span class="pc">Precip ${fP(x.p)}″</span>${x.sn?` · Snow ${fS(x.sn)}″`:''}`;
+  t.style.display='block';const tw=t.offsetWidth;t.style.left=Math.min(Math.max(0,X(i)+12),W-tw)+'px';t.style.top='8px'};
+ s.onpointerleave=()=>{$('#rtip').style.display='none';const hl=$('#rhl');if(hl)hl.setAttribute('visibility','hidden')};
+}
+const roR=new ResizeObserver(drawRange);roR.observe($('#rchart'));
+
+$('#csv').onclick=()=>{if(!R)return;
+ const rows=[['date','high_f','low_f','normal_high_f','normal_low_f','precip_in','snow_in','snow_depth_in'],...R.rows.map(x=>[x.d,x.hi,x.lo,x.nhi,x.nlo,x.p===0.001?'T':x.p,x.sn,x.sd].map(v=>v==null?'':v))];
+ const b=new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'});const a=document.createElement('a');
+ a.href=URL.createObjectURL(b);a.download=`${R.name.replace(/[^A-Za-z0-9]+/g,'_')}_${R.s}_${R.e}.csv`;document.body.appendChild(a);a.click();a.remove()};
+
+/* ---------- on this day ---------- */
+let D=null;
+const leap=y=>(y%4===0&&y%100!==0)||y%400===0;
+async function loadDay(){
+ if(!STN)return;
+ if(!$('#ddate').value)$('#ddate').value=ymd(new Date());
+ const md=$('#ddate').value.slice(5),feb29=md==='02-29';
+ let y0=+STN.start.slice(0,4),y1=+STN.end.slice(0,4);
+ if(`${y0}-${md}`<STN.start)y0++;if(`${y1}-${md}`>STN.end)y1--;
+ if(feb29){while(!leap(y0))y0++;while(!leap(y1))y1--}
+ if(y1<y0){status('This station has no data for that date.',true);return}
+ status(`Loading every ${MON[+md.slice(0,2)-1]} ${+md.slice(3)} from ${y0} to ${y1}…`);
+ try{
+  const iv=feb29?[4,0,0]:[1,0,0];
+  const ny=feb29?2024:new Date().getFullYear();
+  const day=+md.slice(3),doy=Math.round((new Date(2001,+md.slice(0,2)-1,day)-new Date(2001,0,1))/864e5)+1;
+  const ag=(name,duration,miss)=>({name,interval:iv,duration,reduce:'mean',maxmissing:String(Math.max(1,Math.ceil(miss*0.1)))});
+  const aY1=feb29?y1:Math.max(y1,Math.min(new Date().getFullYear(),+STN.end.slice(0,4))); /* include the current partial year */
+  const [obs,nrm,agg]=await Promise.all([
+   acis('StnData',{sid:STN.sid,sdate:`${y0}-${md}`,edate:`${y1}-${md}`,elems:['maxt','mint','pcpn','snow'].map(name=>({name,interval:iv,duration:'dly'}))}),
+   acis('StnData',{sid:STN.sid,sdate:`${ny}-${md}`,edate:`${ny}-${md}`,elems:['maxt','mint','pcpn'].map(name=>({name,normal:'91'}))}).catch(()=>null),
+   acis('StnData',{sid:STN.sid,sdate:`${y0}-${md}`,edate:`${aY1}-${md}`,elems:[ag('maxt','mtd',day),ag('mint','mtd',day),ag('maxt','ytd',doy),ag('mint','ytd',doy)]}).catch(()=>null)]);
+  const rows=obs.data.map(r=>({y:+r[0].slice(0,4),d:r[0],hi:num(r[1]),lo:num(r[2]),p:num(r[3]),sn:num(r[4])}));
+  const nr=nrm&&nrm.data&&nrm.data[0]||[];
+  D={md,rows,nhi:num(nr[1]),nlo:num(nr[2]),np:num(nr[3]),
+   agg:agg&&agg.data?agg.data.map(r=>({y:+r[0].slice(0,4),mh:num(r[1]),ml:num(r[2]),yh:num(r[3]),yl:num(r[4])})):null};renderDay();
+  status(`${STN.name} · ${MON[+md.slice(0,2)-1]} ${+md.slice(3)} · ${rows.filter(x=>x.hi!=null||x.lo!=null).length} years with temperatures`);
+ }catch(err){status('Could not load data: '+err.message,true)}
+}
+function best(rows,k,f){return rows.filter(x=>x[k]!=null&&(k!=='p'&&k!=='sn'||x[k]>0)).reduce((a,b)=>!a||f(b[k],a[k])?b:a,null)}
+function renderDay(){
+ const r=D.rows;$('#dbody').hidden=false;
+ const rec={hh:best(r,'hi',(a,b)=>a>b),lh:best(r,'hi',(a,b)=>a<b),hl:best(r,'lo',(a,b)=>a>b),ll:best(r,'lo',(a,b)=>a<b),p:best(r,'p',(a,b)=>a>b),sn:best(r,'sn',(a,b)=>a>b)};
+ D.rec=rec;const yr=x=>x?' · '+x.y:'';
+ const T=[[rec.hh?fT(rec.hh.hi):'—','Record high'+yr(rec.hh)],[rec.ll?fT(rec.ll.lo):'—','Record low'+yr(rec.ll)],
+  [rec.lh?fT(rec.lh.hi):'—','Coldest high'+yr(rec.lh)],[rec.hl?fT(rec.hl.lo):'—','Warmest low'+yr(rec.hl)],
+  [rec.p?fP(rec.p.p)+'″':'—','Wettest'+yr(rec.p)],[rec.sn?fS(rec.sn.sn)+'″':'—','Snowiest'+yr(rec.sn)],
+  [D.nhi!=null?fT(D.nhi)+' / '+fT(D.nlo):fT(avg(r.map(x=>x.hi)))+' / '+fT(avg(r.map(x=>x.lo))),D.nhi!=null?'1991–2020 normal high / low':'Average high / low, all years']];
+ const today=$('#ddate').value===ymd(new Date());
+ $('#dtiles').innerHTML=T.map(t=>`<div class="tile"><b>${t[0]}</b><span>${t[1]}</span></div>`).join('');
+ $('#dcmp').className='cmp'+(today?' has-now':'');
+ $('#dcmp').innerHTML=(today?'<div class="tile" id="nowtile"><b>…</b><span>Today, live from the National Weather Service</span></div>':'')+'<div class="tile" id="trendtile"><span>Comparing with past years…</span></div><div class="tile" id="monthtile"></div><div class="tile" id="yeartile"></div>';
+ fillAgg();
+ if(today)fillNow();
+ else{const selY=+$('#ddate').value.slice(0,4),row=r.find(x=>x.y===selY);
+  if(row&&(row.hi!=null||row.lo!=null))fillTrend({hiS:row.hi,loS:row.lo},selY,false);
+  else $('#trendtile').innerHTML=`<span>No readings for ${esc(nice($('#ddate').value))} at this station, so there is nothing to compare.</span>`}
+ const isRec=(x,k)=>Object.values(rec).some(v=>v===x)&&((k==='hi'&&(x===rec.hh||x===rec.lh))||(k==='lo'&&(x===rec.hl||x===rec.ll))||(k==='p'&&x===rec.p)||(k==='sn'&&x===rec.sn));
+ $('#dtable').innerHTML='<thead><tr><th>Year</th><th>High</th><th>Low</th><th>Precip</th><th>Snow</th></tr></thead><tbody>'+r.slice().reverse().filter(x=>x.hi!=null||x.lo!=null||x.p!=null).map(x=>
+  `<tr><td>${x.y}</td><td class="hi${isRec(x,'hi')?' rec':''}">${fT(x.hi)}</td><td class="lo${isRec(x,'lo')?' rec':''}">${fT(x.lo)}</td><td class="pc${isRec(x,'p')?' rec':''}">${fP(x.p)}</td><td class="${isRec(x,'sn')?'rec':''}">${fS(x.sn)}</td></tr>`).join('')+'</tbody>';
+ drawDay();
+}
+/* live "today" tile from api.weather.gov */
+const cToF=c=>c==null?null:c*9/5+32;
+async function getJ(u){const r=await fetch(u,{headers:{Accept:'application/geo+json'}});if(!r.ok)throw new Error('NWS '+r.status);return r.json()}
+let NOW=null;
+async function fetchNow(pl){
+ const pt=await getJ(`https://api.weather.gov/points/${pl.lat.toFixed(4)},${pl.lon.toFixed(4)}`);
+ const [sts,fc]=await Promise.all([getJ(pt.properties.observationStations),getJ(pt.properties.forecast).catch(()=>null)]);
+ const st=sts.features[0].properties;const mid=new Date();mid.setHours(0,0,0,0);
+ const obs=await getJ(`https://api.weather.gov/stations/${st.stationIdentifier}/observations?start=${encodeURIComponent(mid.toISOString())}`);
+ const t=obs.features.map(f=>({ts:f.properties.timestamp,v:cToF(f.properties.temperature&&f.properties.temperature.value)})).filter(x=>x.v!=null);
+ if(!t.length)throw new Error('no readings yet today');
+ t.sort((a,b)=>a.ts<b.ts?1:-1);
+ const p=fc&&fc.properties.periods&&fc.properties.periods[0];
+ return{now:t[0].v,hiS:Math.max(...t.map(x=>x.v)),loS:Math.min(...t.map(x=>x.v)),id:st.stationIdentifier,
+  at:new Date(t[0].ts).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}),fcs:p?` · forecast ${p.isDaytime?'high':'low'} ${p.temperature}°`:''};
+}
+function getNow(){ /* one request shared by both cards, refreshed after 5 minutes */
+ if(!NOW||NOW.place!==PLACE||Date.now()-NOW.t>3e5){const pl=PLACE;NOW={place:pl,t:Date.now(),p:fetchNow(pl)};NOW.p.catch(()=>{if(NOW&&NOW.place===pl)NOW=null})}
+ return NOW.p;
+}
+async function fillNow(id='nowtile',withRec=true){
+ const el=()=>document.getElementById(id);if(!PLACE||!el())return;
+ el().hidden=false;
+ try{
+  const n=await getNow();if(!el())return;
+  const rh=withRec&&D&&D.rec&&D.rec.hh,rl=withRec&&D&&D.rec&&D.rec.ll;
+  const flag=rh&&n.hiS>rh.hi?' · <span class="hi rec">above the record high</span>':rl&&n.loS<rl.lo?' · <span class="lo rec">below the record low</span>':'';
+  el().innerHTML=`<b>${fT(n.now)} now</b><span>Today so far <span class="hi">${fT(n.hiS)}</span> / <span class="lo">${fT(n.loS)}</span>${esc(n.fcs)}${flag}<br>${esc(n.id)} at ${esc(n.at)}</span>`;
+  if(withRec)fillTrend(n);
+ }catch(err){if(el())el().innerHTML=`<b>—</b><span>Live temperature unavailable (${esc(err.message)})</span>`;
+  const tt=$('#trendtile');if(tt)tt.innerHTML='<span>Needs today’s live readings, which are unavailable right now.</span>'}
+}
+/* shared: emoji scale and averages over the last 5/10/15/50/75/100 years before year y */
+const icon=d=>d>=10?'🔥':d>=5?'☀️':d<=-10?'🧊':d<=-5?'❄️':d>=0?'😎':'🧣';
+function spans(rows,y,hk,lk){
+ const past=rows.filter(r=>r.y<y&&(r[hk]!=null||r[lk]!=null));if(!past.length)return[];
+ const oldest=past[0].y,out=[];let prev=-1;
+ for(const N of [5,10,15,50,75,100]){
+  const all=oldest>y-N,rs=past.filter(r=>r.y>=y-N);if(rs.length===prev)continue;prev=rs.length;
+  out.push({lab:all?`All ${rs.length} yrs`:`${N} yrs`,ah:avg(rs.map(r=>r[hk])),al:avg(rs.map(r=>r[lk]))});
+  if(all)break;
+ }
+ return out;
+}
+/* month-to-date and year-to-date: emoji-only comparison cards */
+function fillAgg(){
+ const sel=$('#ddate').value,y=+sel.slice(0,4),m=+sel.slice(5,7),dd=+sel.slice(8);
+ const card=(id,hk,lk,title)=>{const el=document.getElementById(id);if(!el)return;
+  if(!D.agg){el.innerHTML=`<b class="cardt">${title}</b><span>Unavailable right now.</span>`;return}
+  const cur=D.agg.find(r=>r.y===y),out=spans(D.agg,y,hk,lk);
+  if(!cur||cur[hk]==null&&cur[lk]==null){el.innerHTML=`<b class="cardt">${title}</b><span>No readings for ${y} yet${dd===1&&hk==='mh'?' — check back after the 1st':''}.</span>`;return}
+  if(!out.length){el.innerHTML=`<b class="cardt">${title}</b><span>No earlier years to compare.</span>`;return}
+  const e=(v,a,w)=>{if(v==null||a==null)return'<td>—</td>';const d=v-a;return `<td title="${w} ${v.toFixed(1)}° vs ${a.toFixed(1)}° (${d>=0?'+':'−'}${Math.abs(d).toFixed(1)}°)">${icon(d)}</td>`};
+  el.innerHTML=`<b class="cardt">${title}</b><span>${y} average <span class="hi">${fT(cur[hk])}</span> / <span class="lo">${fT(cur[lk])}</span></span>
+   <table class="trend emo"><thead><tr><th>Last</th><th>High</th><th>Low</th></tr></thead><tbody>${out.map(o=>`<tr><td>${o.lab}</td>${e(cur[hk],o.ah,'High')}${e(cur[lk],o.al,'Low')}</tr>`).join('')}</tbody></table>`};
+ card('monthtile','mh','ml',`${MON[m-1]} 1–${dd} so far`);
+ card('yeartile','yh','yl',`Jan 1 – ${MON[m-1]} ${dd} so far`);
+}
+/* today vs. the average for this date over recent spans of years */
+function fillTrend(n,y=new Date().getFullYear(),live=true){
+ const el=$('#trendtile');if(!el||!D)return;
+ const out=spans(D.rows,y,'hi','lo');
+ if(!out.length){el.innerHTML='<span>No past years on record for this date.</span>';return}
+ const dv=(v,a)=>{if(v==null||a==null)return'<td>—</td>';const d=v-a,ic=icon(d);
+  return `<td class="${d>=0?'hi':'lo'}"><span aria-hidden="true">${ic}</span> ${d>=0?'+':'−'}${Math.abs(d).toFixed(1)}°</td>`};
+ el.innerHTML=`<span>${live?`Today vs. this date’s average (high so far <span class="hi">${fT(n.hiS)}</span>, low so far <span class="lo">${fT(n.loS)}</span>)`:`${y} vs. this date’s average in the years before it (high <span class="hi">${fT(n.hiS)}</span>, low <span class="lo">${fT(n.loS)}</span>)`}</span>
+  <table class="trend"><thead><tr><th>Last</th><th>Avg high</th><th>${live?'Today':y} ±</th><th>Avg low</th><th>${live?'Today':y} ±</th></tr></thead><tbody>${out.map(o=>
+  `<tr><td>${o.lab}</td><td class="mute">${fT(o.ah)}</td>${dv(n.hiS,o.ah)}<td class="mute">${fT(o.al)}</td>${dv(n.loS,o.al)}</tr>`).join('')}</tbody></table>`;
+}
+function drawDay(){
+ const s=$('#dchart');if(!D||$('#dbody').hidden)return;
+ const W=s.clientWidth,H=s.clientHeight,r=D.rows.filter(x=>x.hi!=null||x.lo!=null);if(!W||!r.length){s.innerHTML='';return}
+ const L=40,Rt=14,top=12,bot=26,w=W-L-Rt,y0=r[0].y,y1=r[r.length-1].y;
+ const vals=r.flatMap(x=>[x.hi,x.lo]).concat([D.nhi,D.nlo]).filter(v=>v!=null);
+ const step=Math.max(...vals)-Math.min(...vals)>70?20:10,lo=Math.floor(Math.min(...vals)/step)*step,hi=Math.ceil(Math.max(...vals)/step)*step||lo+step;
+ const X=y=>L+(y1===y0?w/2:(y-y0)/(y1-y0)*w),Y=v=>top+(hi-v)/(hi-lo||1)*(H-top-bot);
+ let g='';
+ for(let v=lo;v<=hi;v+=step)g+=`<line x1="${L}" x2="${W-Rt}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${v}°</text>`;
+ [D.nhi,D.nlo].forEach(v=>{if(v!=null)g+=`<line x1="${L}" x2="${W-Rt}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--mute)" stroke-dasharray="5 4"/>`});
+ const rad=r.length>90?2.2:3.2;
+ r.forEach(x=>{if(x.hi!=null&&x.lo!=null)g+=`<line x1="${X(x.y)}" x2="${X(x.y)}" y1="${Y(x.hi)}" y2="${Y(x.lo)}" stroke="var(--line)" stroke-width="2"/>`;
+  if(x.hi!=null)g+=`<circle cx="${X(x.y)}" cy="${Y(x.hi)}" r="${rad}" fill="var(--hi)"/>`;if(x.lo!=null)g+=`<circle cx="${X(x.y)}" cy="${Y(x.lo)}" r="${rad}" fill="var(--lo)"/>`});
+ const R2=D.rec;[[R2.hh,'hi','var(--hi)'],[R2.lh,'hi','var(--hi)'],[R2.hl,'lo','var(--lo)'],[R2.ll,'lo','var(--lo)']].forEach(([x,k,c])=>{if(x)g+=`<circle cx="${X(x.y)}" cy="${Y(x[k])}" r="${rad+4}" fill="none" stroke="${c}" stroke-width="2"/>`});
+ const span=y1-y0,st=[1,2,5,10,20,25,50].find(v=>span/v<=Math.max(2,Math.floor(w/70)))||50;
+ for(let y=Math.ceil(y0/st)*st;y<=y1;y+=st)g+=`<text x="${X(y)}" y="${H-6}" text-anchor="middle" font-size="12" fill="var(--mute)">${y}</text>`;
+ s.innerHTML=g;
+ s.onpointermove=ev=>{const b=s.getBoundingClientRect(),px=ev.clientX-b.left;const yy=y0+Math.round((px-L)/w*(y1-y0));const x=r.reduce((a,c)=>Math.abs(c.y-yy)<Math.abs(a.y-yy)?c:a,r[0]);
+  const t=$('#dtip');t.innerHTML=`<b>${x.y}</b><br><span class="hi">High ${fT(x.hi)}</span> · <span class="lo">Low ${fT(x.lo)}</span><br><span class="pc">Precip ${fP(x.p)}″</span>${x.sn?` · Snow ${fS(x.sn)}″`:''}`;
+  t.style.display='block';t.style.left=Math.min(Math.max(0,X(x.y)+12),W-t.offsetWidth)+'px';t.style.top='8px'};
+ s.onpointerleave=()=>{$('#dtip').style.display='none'};
+}
+const roD=new ResizeObserver(drawDay);roD.observe($('#dchart'));
+
+/* ---------- wiring ---------- */
+function tab(which){const day=which==='day';$('#t-day').setAttribute('aria-selected',day);$('#t-range').setAttribute('aria-selected',!day);$('#p-day').hidden=!day;$('#p-range').hidden=day;
+ store.set('wh-tab',which);if(STN&&(day?!D:!R))run();else if(day)drawDay();else drawRange()}
+$('#t-range').onclick=()=>tab('range');$('#t-day').onclick=()=>tab('day');
+$('#locform').onsubmit=async e=>{e.preventDefault();const q=$('#loc').value;if(!q.trim())return;R=D=null;$('#rbody').hidden=$('#dbody').hidden=true;
+ try{status('Looking up '+q+'…');await locate(await geocode(q))}catch(err){status(err.message,true)}};
+$('#geo').onclick=()=>{if(!navigator.geolocation){status('Location is not available in this browser.',true);return}
+ status('Asking for your location…');navigator.geolocation.getCurrentPosition(p=>{const la=p.coords.latitude,lo=p.coords.longitude;$('#loc').value=`${la.toFixed(4)}, ${lo.toFixed(4)}`;R=D=null;locate({name:'your location',lat:la,lon:lo}).catch(err=>status(err.message,true))},
+  ()=>status('Location permission was denied. Type a city or ZIP instead.',true),{timeout:15000})};
+$('#station').onchange=e=>{STN=STNS[+e.target.value];R=D=null;$('#rbody').hidden=$('#dbody').hidden=true;
+ if(!recent(STN)&&$('#edate').value>STN.end)preset('365');run()};
+$('#rform').onsubmit=e=>{e.preventDefault();loadRange()};
+$('#dform').onsubmit=e=>{e.preventDefault();loadDay()};
+document.querySelectorAll('.presets button').forEach(b=>b.onclick=()=>{preset(b.dataset.p);loadRange()});
+
+preset('30');$('#ddate').value=ymd(new Date());
+if(store.get('wh-tab')==='day')tab('day');
+const saved=store.get('wh-loc');
+if(saved){$('#loc').value=saved;$('#locform').requestSubmit()}
+else{$('#welcome').hidden=false}
+}
+</script>
+</body>
+</html>
