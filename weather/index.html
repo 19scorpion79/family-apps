@@ -62,6 +62,7 @@ button{cursor:pointer;font-weight:600}button.pri{background:var(--acc);color:var
 <style>
 .tabs{display:flex;gap:6px;overflow-x:auto;border-bottom:1px solid var(--line);padding:0 max(5vw,16px)}
 .tabs button{white-space:nowrap;flex:none;border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:var(--mute);padding:10px 14px}
+@media(max-width:600px){.tabs{padding:0 6px;gap:0}.tabs button{padding:10px 8px;font-size:14px}}
 .tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
 .panel[hidden]{display:none}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:18px 0}
@@ -97,6 +98,7 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
 <nav class="tabs" role="tablist">
  <button role="tab" id="t-range" aria-selected="true">Date range</button>
  <button role="tab" id="t-day" aria-selected="false">On this day</button>
+ <button role="tab" id="t-radar" aria-selected="false">Radar</button>
  <button role="tab" id="t-space" aria-selected="false">Space photo</button>
 </nav>
 
@@ -153,6 +155,35 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
 .apod-links{display:flex;flex-wrap:wrap;gap:14px;font-size:14px}
 .apod-links a{color:var(--lo);font-weight:600}
 </style>
+<style>
+.rbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.rbar input[type=range]{flex:1 1 220px;min-height:44px;accent-color:var(--lo)}
+#rtime{font-weight:600;min-width:11ch;white-space:nowrap}
+.rmap{height:min(68vh,640px);min-height:340px;border-radius:12px;margin-top:12px;border:1px solid var(--line);background:var(--card);z-index:0}
+@media(max-width:600px){.rmap{height:62vh}}
+.rleg{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:13px;color:var(--mute);margin-top:10px}
+.ramp{display:inline-block;width:160px;height:10px;border-radius:5px;vertical-align:middle;margin:0 6px;
+ background:linear-gradient(90deg,#04e9e7,#019ff4,#0300f4,#02fd02,#01c501,#008e00,#fdf802,#e5bc00,#fd9500,#fd0000,#d40000,#bc0000,#f800fd,#9854c6)}
+.rleg a{color:var(--lo);font-weight:600}
+.leaflet-container{font:13px/1.4 "Libre Franklin",system-ui,sans-serif}
+</style>
+<section class="band panel" id="p-radar" hidden><div class="wrap">
+ <div class="rbar">
+  <button class="pri" type="button" id="rplay" aria-pressed="false">▶ Play</button>
+  <input type="range" id="rslide" min="0" max="11" value="11" aria-label="Radar frame, last hour">
+  <span id="rtime" aria-live="polite">Now</span>
+  <button type="button" id="rrefresh">Refresh</button>
+ </div>
+ <div id="rstatus" class="mute" role="status" style="margin-top:8px;min-height:22px;font-size:14px"></div>
+ <div class="rmap" id="rmap"></div>
+ <div class="rleg">
+  <span>Light<span class="ramp" aria-hidden="true"></span>Heavy</span>
+  <span>Purple and pink mean very intense echoes, often hail.</span>
+  <span id="rnws"></span>
+ </div>
+ <div class="small mute" style="margin-top:6px">Radar: NWS NEXRAD mosaic via the Iowa Environmental Mesonet, refreshed every 5 minutes; frame times are approximate. Map © OpenStreetMap contributors © CARTO.</div>
+</div></section>
+
 <section class="band panel" id="p-space" hidden><div class="wrap">
  <form class="apod-bar" id="aform">
   <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute);font-weight:600">Date<input type="date" id="adate" min="1995-06-16"></label>
@@ -169,7 +200,7 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
 </div></section>
 
 <footer class="band small mute"><div class="wrap">
- Data: NOAA Regional Climate Centers' Applied Climate Information System (data.rcc-acis.org), the same source as the National Weather Service NOWData tool. Recent days may still be preliminary. Units: °F and inches; T = trace. Place search by Open-Meteo and Zippopotam.us. Space photos from NASA's Astronomy Picture of the Day (apod.nasa.gov); image credits as shown with each photo.
+ Data: NOAA Regional Climate Centers' Applied Climate Information System (data.rcc-acis.org), the same source as the National Weather Service NOWData tool. Recent days may still be preliminary. Units: °F and inches; T = trace. Place search by Open-Meteo and Zippopotam.us. Radar from the NWS NEXRAD network via the Iowa Environmental Mesonet (mesonet.agron.iastate.edu); map tiles © OpenStreetMap contributors and CARTO. Space photos from NASA's Astronomy Picture of the Day (apod.nasa.gov); image credits as shown with each photo.
 </div></footer>
 
 <script>
@@ -240,13 +271,14 @@ function fillStations(){
 async function locate(place){
  PLACE=place;$('#welcome').hidden=true;status(`Finding stations near ${place.name}…`);
  fillNow('nowbar',false);
+ if(typeof radarPlace==='function')radarPlace();
  STNS=await findStations(place.lat,place.lon);fillStations();
  if(!STN){status(`No NOAA temperature stations found near ${place.name}.`,true);return}
  store.set('wh-loc',$('#loc').value);
  status(`${STNS.length} stations near ${place.name}. Showing ${STN.name}${recent(STN)?'':' (no longer reporting)'}.`);
  run();
 }
-const curTab=()=>['range','day','space'].find(t=>$('#t-'+t).getAttribute('aria-selected')==='true')||'range';
+const curTab=()=>['range','day','radar','space'].find(t=>$('#t-'+t).getAttribute('aria-selected')==='true')||'range';
 function run(){const t=curTab();if(t==='day')loadDay();else if(t==='range')loadRange()}
 
 /* ---------- date range ---------- */
@@ -491,11 +523,90 @@ const roD=new ResizeObserver(drawDay);roD.observe($('#dchart'));
 
 /* ---------- wiring ---------- */
 function tab(which){
- for(const t of ['range','day','space']){$('#t-'+t).setAttribute('aria-selected',t===which);$('#p-'+t).hidden=t!==which}
+ for(const t of ['range','day','radar','space']){$('#t-'+t).setAttribute('aria-selected',t===which);$('#p-'+t).hidden=t!==which}
  store.set('wh-tab',which);
+ if(which!=='radar'&&typeof stopPlay==='function')stopPlay();
  if(which==='space'){if(!A)loadApod();return}
+ if(which==='radar'){openRadar();return}
  const day=which==='day';if(STN&&(day?!D:!R))run();else if(day)drawDay();else drawRange()}
-$('#t-range').onclick=()=>tab('range');$('#t-day').onclick=()=>tab('day');$('#t-space').onclick=()=>tab('space');
+$('#t-range').onclick=()=>tab('range');$('#t-day').onclick=()=>tab('day');$('#t-radar').onclick=()=>tab('radar');$('#t-space').onclick=()=>tab('space');
+
+/* ---------- Radar: NEXRAD mosaic tiles from the Iowa Environmental Mesonet on a Leaflet map ---------- */
+const LEAFLET='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
+const IEM='https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/';
+/* 12 frames: 55 minutes ago ... 5 minutes ago, then the latest */
+const RFR=['55','50','45','40','35','30','25','20','15','10','05',''];
+let RMAP=null,RLAY=[],RBASE=0,RIDX=11,RTIMER=null,RDOT=null,RBASEMAP=null,RNWS={};
+const rStatus=(m,err)=>{const s=$('#rstatus');s.textContent=m||'';s.style.color=err?'var(--hi)':''};
+function loadLeaflet(){
+ if(window.L)return Promise.resolve();
+ return new Promise((res,rej)=>{
+  const c=document.createElement('link');c.rel='stylesheet';c.href=LEAFLET+'leaflet.css';document.head.appendChild(c);
+  const sc=document.createElement('script');sc.src=LEAFLET+'leaflet.js';sc.onload=()=>res();sc.onerror=()=>rej(new Error('map library did not load'));document.head.appendChild(sc);
+ });
+}
+const darkMode=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
+function radarCenter(){return PLACE?[[PLACE.lat,PLACE.lon],8]:[[39.8,-96],4]}
+function addRadarLayers(){
+ RLAY.forEach(l=>{if(RMAP.hasLayer(l))RMAP.removeLayer(l)});
+ const now=Date.now();RBASE=Math.floor(now/3e5)*3e5;const cb=Math.floor(now/6e4);
+ /* layers are created now but only added to the map when first shown, so opening the tab loads one frame, not twelve */
+ RLAY=RFR.map((m,i)=>L.tileLayer(`${IEM}nexrad-n0q-900913${m?'-m'+m+'m':''}/{z}/{x}/{y}.png?_=${cb}`,
+  {opacity:0,zIndex:400+i,maxZoom:19,maxNativeZoom:12,attribution:'Radar: <a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener">IEM</a> / NWS'}));
+ setFrame(RIDX=11);
+}
+function setFrame(i){
+ RIDX=i;if(!RMAP.hasLayer(RLAY[i]))RLAY[i].addTo(RMAP);
+ RLAY.forEach((l,j)=>l.setOpacity(j===i?0.72:0));
+ $('#rslide').value=i;
+ const ago=(11-i)*5,t=new Date(RBASE-ago*6e4).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+ $('#rtime').textContent=ago?`${t} · ${ago} min ago`:`${t} · latest`;
+}
+function stopPlay(){clearInterval(RTIMER);RTIMER=null;$('#rplay').textContent='▶ Play';$('#rplay').setAttribute('aria-pressed','false')}
+function startPlay(){
+ if(RTIMER)return;RLAY.forEach(l=>{if(!RMAP.hasLayer(l))l.addTo(RMAP)});$('#rplay').textContent='❚❚ Pause';$('#rplay').setAttribute('aria-pressed','true');
+ let hold=0;
+ RTIMER=setInterval(()=>{ if(RIDX===11&&hold<3){hold++;return} hold=0;setFrame(RIDX===11?0:RIDX+1)},550);
+}
+async function openRadar(){
+ rStatus(window.L?'':'Loading the map…');
+ try{await loadLeaflet()}catch(e){rStatus('The map could not load. Check your connection and try again.',true);return}
+ if(!RMAP){
+  const [c,z]=radarCenter();
+  RMAP=L.map('rmap',{zoomControl:true,attributionControl:true}).setView(c,z);
+  RBASEMAP=L.tileLayer(`https://{s}.basemaps.cartocdn.com/${darkMode()?'dark_all':'light_all'}/{z}/{x}/{y}{r}.png`,
+   {subdomains:'abcd',maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'}).addTo(RMAP);
+  addRadarLayers();
+  radarDot();
+ }
+ setTimeout(()=>RMAP.invalidateSize(),60);
+ rStatus(PLACE?'':'Showing the whole country. Search a location above to zoom in on your area.');
+ radarNws();
+}
+function radarDot(){
+ if(!RMAP)return;
+ if(RDOT){RMAP.removeLayer(RDOT);RDOT=null}
+ if(PLACE)RDOT=L.circleMarker([PLACE.lat,PLACE.lon],{radius:7,weight:3,color:'#ffffff',fillColor:'#1a1d21',fillOpacity:1}).addTo(RMAP).bindTooltip(PLACE.name);
+}
+function radarPlace(){
+ if(!RMAP)return;
+ const [c,z]=radarCenter();RMAP.setView(c,z);radarDot();radarNws();
+ if(curTab()==='radar')rStatus('');
+}
+/* nearest NWS radar site, for a link to the official loop */
+async function radarNws(){
+ const el=$('#rnws');if(!PLACE){el.textContent='';return}
+ const k=PLACE.lat.toFixed(3)+','+PLACE.lon.toFixed(3);
+ try{
+  if(!RNWS[k]){const pt=await getJ(`https://api.weather.gov/points/${PLACE.lat.toFixed(4)},${PLACE.lon.toFixed(4)}`);RNWS[k]=pt.properties.radarStation||''}
+  const id=RNWS[k];
+  el.innerHTML=id?`<a href="https://radar.weather.gov/station/${esc(id)}/standard" target="_blank" rel="noopener">Official NWS loop for ${esc(id)} →</a>`:'';
+ }catch(e){el.textContent=''}
+}
+$('#rslide').oninput=e=>{stopPlay();setFrame(+e.target.value)};
+$('#rplay').onclick=()=>{if(!RLAY.length)return;RTIMER?stopPlay():startPlay()};
+$('#rrefresh').onclick=()=>{if(!RMAP)return;stopPlay();addRadarLayers();rStatus('Radar refreshed.');setTimeout(()=>{if($('#rstatus').textContent==='Radar refreshed.')rStatus('')},2500)};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPlay()});
 
 /* ---------- NASA Astronomy Picture of the Day ---------- */
 /* NASA API key for the Space photo tab. Personal key from api.nasa.gov: about 1,000 requests/hour, shared by everyone using this page.
@@ -581,7 +692,7 @@ $('#dform').onsubmit=e=>{e.preventDefault();loadDay()};
 document.querySelectorAll('.presets button').forEach(b=>b.onclick=()=>{preset(b.dataset.p);loadRange()});
 
 preset('30');$('#ddate').value=ymd(new Date());
-{const t=store.get('wh-tab');if(t==='day'||t==='space')tab(t)}
+{const t=store.get('wh-tab');if(t==='day'||t==='radar'||t==='space')tab(t)}
 const saved=store.get('wh-loc');
 if(saved){$('#loc').value=saved;$('#locform').requestSubmit()}
 else{$('#welcome').hidden=false}
