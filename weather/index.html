@@ -166,6 +166,9 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
  background:linear-gradient(90deg,#04e9e7,#019ff4,#0300f4,#02fd02,#01c501,#008e00,#fdf802,#e5bc00,#fd9500,#fd0000,#d40000,#bc0000,#f800fd,#9854c6)}
 .rleg a{color:var(--lo);font-weight:600}
 .leaflet-container{font:13px/1.4 "Libre Franklin",system-ui,sans-serif}
+.basemap{filter:grayscale(.85) contrast(.9) brightness(1.04)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .basemap{filter:grayscale(1) invert(1) brightness(.85) contrast(.9)}}
+:root[data-theme=dark] .basemap{filter:grayscale(1) invert(1) brightness(.85) contrast(.9)}
 </style>
 <section class="band panel" id="p-radar" hidden><div class="wrap">
  <div class="rbar">
@@ -181,7 +184,7 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
   <span>Purple and pink mean very intense echoes, often hail.</span>
   <span id="rnws"></span>
  </div>
- <div class="small mute" style="margin-top:6px">Radar: NWS NEXRAD mosaic via the Iowa Environmental Mesonet, refreshed every 5 minutes; frame times are approximate. Map © OpenStreetMap contributors © CARTO.</div>
+ <div class="small mute" style="margin-top:6px">Radar: NWS NEXRAD mosaic via the Iowa Environmental Mesonet, refreshed every 5 minutes; frame times are approximate. Map © OpenStreetMap contributors.</div>
 </div></section>
 
 <section class="band panel" id="p-space" hidden><div class="wrap">
@@ -200,7 +203,7 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
 </div></section>
 
 <footer class="band small mute"><div class="wrap">
- Data: NOAA Regional Climate Centers' Applied Climate Information System (data.rcc-acis.org), the same source as the National Weather Service NOWData tool. Recent days may still be preliminary. Units: °F and inches; T = trace. Place search by Open-Meteo and Zippopotam.us. Radar from the NWS NEXRAD network via the Iowa Environmental Mesonet (mesonet.agron.iastate.edu); map tiles © OpenStreetMap contributors and CARTO. Space photos from NASA's Astronomy Picture of the Day (apod.nasa.gov); image credits as shown with each photo.
+ Data: NOAA Regional Climate Centers' Applied Climate Information System (data.rcc-acis.org), the same source as the National Weather Service NOWData tool. Recent days may still be preliminary. Units: °F and inches; T = trace. Place search by Open-Meteo and Zippopotam.us. Radar from the NWS NEXRAD network via the Iowa Environmental Mesonet (mesonet.agron.iastate.edu); map tiles © OpenStreetMap contributors. Space photos from NASA's Astronomy Picture of the Day (apod.nasa.gov); image credits as shown with each photo.
 </div></footer>
 
 <script>
@@ -545,7 +548,6 @@ function loadLeaflet(){
   const sc=document.createElement('script');sc.src=LEAFLET+'leaflet.js';sc.onload=()=>res();sc.onerror=()=>rej(new Error('map library did not load'));document.head.appendChild(sc);
  });
 }
-const darkMode=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
 function radarCenter(){return PLACE?[[PLACE.lat,PLACE.lon],8]:[[39.8,-96],4]}
 function addRadarLayers(){
  RLAY.forEach(l=>{if(RMAP.hasLayer(l))RMAP.removeLayer(l)});
@@ -574,8 +576,9 @@ async function openRadar(){
  if(!RMAP){
   const [c,z]=radarCenter();
   RMAP=L.map('rmap',{zoomControl:true,attributionControl:true}).setView(c,z);
-  RBASEMAP=L.tileLayer(`https://{s}.basemaps.cartocdn.com/${darkMode()?'dark_all':'light_all'}/{z}/{x}/{y}{r}.png`,
-   {subdomains:'abcd',maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'}).addTo(RMAP);
+  /* OpenStreetMap's standard tiles need no key; they are muted with CSS (and darkened in dark mode) so radar colors stand out */
+  RBASEMAP=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+   {maxZoom:19,className:'basemap',attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'}).addTo(RMAP);
   addRadarLayers();
   radarDot();
  }
