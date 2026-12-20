@@ -169,6 +169,25 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
   <span>Purple and pink mean very intense echoes, often hail.</span>
   <span id="rnws"></span>
  </div>
+
+ <style>
+ .pwrap{margin-top:28px}
+ .phead{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+ .pbtns{display:flex;gap:6px}
+ .pbtns button{min-height:36px;padding:4px 12px;font-size:14px}
+ .pbtns button[aria-pressed=true]{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+ .ptrend{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;margin:10px 0 4px}
+ .ptrend b{font-size:clamp(24px,3vw,30px);font-weight:800;white-space:nowrap}
+ .ptrend .tag{font-weight:700;font-size:17px}
+ .pfig{min-height:240px}
+ </style>
+ <div class="pwrap" id="pwrap">
+  <div class="phead"><h2 style="margin:0">Barometric pressure</h2>
+   <div class="pbtns" role="group" aria-label="Pressure time range"><button type="button" data-h="3">3 h</button><button type="button" data-h="6">6 h</button><button type="button" data-h="12">12 h</button><button type="button" data-h="24">24 h</button></div></div>
+  <div class="ptrend" id="ptrend"><span class="mute">Search a location above to see pressure readings.</span></div>
+  <div class="fig pfig" id="pfig"><svg id="pchart" role="img" aria-label="Barometric pressure over time"></svg><div class="tip" id="ptip"></div></div>
+  <div class="small mute" id="psrc" style="margin-top:6px"></div>
+ </div>
  <div class="small mute" style="margin-top:6px">Radar: NWS NEXRAD mosaic via the Iowa Environmental Mesonet, refreshed every 5 minutes; frame times are approximate. Map © OpenStreetMap contributors.</div>
 </div></section>
 
@@ -554,6 +573,7 @@ async function openRadar(){
  setTimeout(()=>RMAP.invalidateSize(),60);
  rStatus(PLACE?'':'Showing the whole country. Search a location above to zoom in on your area.');
  radarNws();
+ loadPressure();
 }
 function radarDot(){
  if(!RMAP)return;
@@ -562,7 +582,7 @@ function radarDot(){
 }
 function radarPlace(){
  if(!RMAP)return;
- const [c,z]=radarCenter();RMAP.setView(c,z);radarDot();radarNws();
+ const [c,z]=radarCenter();RMAP.setView(c,z);radarDot();radarNws();loadPressure();
  if(curTab()==='radar')rStatus('');
 }
 /* nearest NWS radar site, for a link to the official loop */
@@ -577,8 +597,94 @@ async function radarNws(){
 }
 $('#rslide').oninput=e=>{stopPlay();setFrame(+e.target.value)};
 $('#rplay').onclick=()=>{if(!RLAY.length)return;RTIMER?stopPlay():startPlay()};
-$('#rrefresh').onclick=()=>{if(!RMAP)return;stopPlay();addRadarLayers();rStatus('Radar refreshed.');setTimeout(()=>{if($('#rstatus').textContent==='Radar refreshed.')rStatus('')},2500)};
+$('#rrefresh').onclick=()=>{if(!RMAP)return;stopPlay();addRadarLayers();loadPressure(true);rStatus('Radar refreshed.');setTimeout(()=>{if($('#rstatus').textContent==='Radar refreshed.')rStatus('')},2500)};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPlay()});
+
+/* ---------- Barometric pressure: last 24 h of readings from the nearest NWS observation station ---------- */
+const PA_INHG=3386.389;
+let PRES=null,PWIN=6;
+try{const w=+localStorage.getItem('wh-pwin');if([3,6,12,24].includes(w))PWIN=w}catch(e){}
+const fIn=v=>v.toFixed(2);
+async function fetchPressure(pl){
+ const pt=await getJ(`https://api.weather.gov/points/${pl.lat.toFixed(4)},${pl.lon.toFixed(4)}`);
+ const sts=await getJ(pt.properties.observationStations);
+ const st=sts.features[0].properties;
+ const start=new Date(Date.now()-24.5*36e5).toISOString();
+ const obs=await getJ(`https://api.weather.gov/stations/${st.stationIdentifier}/observations?start=${encodeURIComponent(start)}`);
+ const seen=new Set(),pts=[];
+ for(const f of obs.features){
+  const q=f.properties,bp=q.barometricPressure,sl=q.seaLevelPressure;
+  const use=bp&&bp.value!=null&&bp.qualityControl!=='X'?bp:sl&&sl.value!=null&&sl.qualityControl!=='X'?sl:null;
+  if(!use)continue;
+  const t=Date.parse(q.timestamp);if(!t||seen.has(t))continue;seen.add(t);
+  const pa=use.value;if(pa<87000||pa>108500)continue; /* drop impossible values */
+  pts.push({t,inhg:pa/PA_INHG,mb:pa/100});
+ }
+ pts.sort((a,b)=>a.t-b.t);
+ return{place:pl,at:Date.now(),id:st.stationIdentifier,name:st.name||st.stationIdentifier,pts};
+}
+async function loadPressure(force){
+ if(!PLACE){PRES=null;$('#ptrend').innerHTML='<span class="mute">Search a location above to see pressure readings.</span>';$('#psrc').textContent='';drawPressure();return}
+ if(!force&&PRES&&PRES.place===PLACE&&Date.now()-PRES.at<3e5){showPressure();return}
+ $('#ptrend').innerHTML='<span class="mute">Loading pressure readings…</span>';
+ try{PRES=await fetchPressure(PLACE)}catch(e){PRES=null;$('#ptrend').innerHTML='<span class="mute">Pressure readings are unavailable right now.</span>';$('#psrc').textContent='';drawPressure();return}
+ showPressure();
+}
+/* 3-hour pressure tendency, the usual forecasting measure: latest reading vs. the one closest to 3 hours earlier */
+function tendency(pts){
+ if(pts.length<2)return null;
+ const last=pts[pts.length-1],target=last.t-3*36e5;
+ let ref=pts[0];for(const p of pts)if(Math.abs(p.t-target)<Math.abs(ref.t-target))ref=p;
+ if(ref===last)return null;
+ const d=last.inhg-ref.inhg,hrs=(last.t-ref.t)/36e5,a=Math.abs(d);
+ const word=a<0.02?'Steady':(d>0?'Rising':'Falling')+(a>=0.08?' quickly':'');
+ const icon=a<0.02?'→':d>0?'↗':'↘';
+ return{d,hrs,word,icon};
+}
+function showPressure(){
+ document.querySelectorAll('.pbtns button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.h===PWIN)));
+ const P=PRES;
+ if(!P||!P.pts.length){$('#ptrend').innerHTML='<span class="mute">No pressure readings in the last day from the nearest station.</span>';$('#psrc').textContent='';drawPressure();return}
+ const last=P.pts[P.pts.length-1],tn=tendency(P.pts.filter(p=>p.t>=last.t-4*36e5));
+ const at=new Date(last.t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+ let tr='';
+ if(tn){const span=Math.abs(tn.hrs-3)<0.5?'3 hours':`${tn.hrs.toFixed(1)} hours`;
+  tr=`<span class="tag ${tn.word==='Steady'?'':tn.d>0?'hi':'lo'}">${tn.icon} ${tn.word}</span><span class="mute">${tn.d>=0?'+':'−'}${fIn(Math.abs(tn.d))} inHg in the last ${span}</span>`}
+ $('#ptrend').innerHTML=`<b>${fIn(last.inhg)} inHg</b>${tr}<span class="mute">${Math.round(last.mb)} mb · ${esc(P.id)} at ${esc(at)}</span>`;
+ $('#psrc').textContent=`Readings from ${P.name} (${P.id}), via the National Weather Service. Airport stations usually report about once an hour.`;
+ drawPressure();
+}
+function drawPressure(){
+ const s=$('#pchart');if(!s)return;const W=s.clientWidth,H=s.clientHeight;if(!W)return;
+ const now=Date.now(),t0=now-PWIN*36e5;
+ const pts=PRES?PRES.pts.filter(p=>p.t>=t0):[];
+ const msg=m=>`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="14" fill="var(--mute)">${m}</text>`;
+ if(!PRES){s.innerHTML='';return}
+ if(pts.length<2){s.innerHTML=msg(pts.length?'Only one reading in this window. Try a longer range.':'No readings in this window. Try a longer range.');return}
+ const L=52,R=14,T=12,B=26,w=W-L-R,h=H-T-B;
+ let lo=Math.min(...pts.map(p=>p.inhg)),hi=Math.max(...pts.map(p=>p.inhg));
+ const span=Math.max(0.06,hi-lo),mid=(lo+hi)/2;lo=mid-span*0.6;hi=mid+span*0.6;
+ const step=[0.01,0.02,0.05,0.1,0.2].find(v=>(hi-lo)/v<=6)||0.5;
+ const X=t=>L+(t-t0)/(now-t0)*w,Y=v=>T+(hi-v)/(hi-lo)*h;
+ let g='';
+ for(let v=Math.ceil(lo/step)*step;v<=hi+1e-9;v+=step)g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${v.toFixed(2)}</text>`;
+ const k=W<520?3:5;
+ for(let j=0;j<=k;j++){const t=t0+j*(now-t0)/k;const lab=new Date(t).toLocaleTimeString([],{hour:'numeric',minute:PWIN<=3?'2-digit':undefined});
+  g+=`<text x="${X(t)}" y="${H-6}" text-anchor="${j===0?'start':j===k?'end':'middle'}" font-size="12" fill="var(--mute)">${lab}</text>`}
+ g+=`<path d="M${pts.map(p=>X(p.t).toFixed(1)+','+Y(p.inhg).toFixed(1)).join('L')}" fill="none" stroke="var(--lo)" stroke-width="2.4" stroke-linejoin="round"/>`;
+ pts.forEach(p=>g+=`<circle cx="${X(p.t)}" cy="${Y(p.inhg)}" r="${pts.length>40?2:3.2}" fill="var(--lo)"/>`);
+ g+=`<line id="phl" y1="${T}" y2="${T+h}" stroke="var(--mute)" stroke-dasharray="3 3" visibility="hidden"/>`;
+ s.innerHTML=g;
+ s.onpointermove=ev=>{const b=s.getBoundingClientRect(),t=t0+(ev.clientX-b.left-L)/w*(now-t0);
+  const p=pts.reduce((a,c)=>Math.abs(c.t-t)<Math.abs(a.t-t)?c:a,pts[0]);
+  const hl=$('#phl');hl.setAttribute('x1',X(p.t));hl.setAttribute('x2',X(p.t));hl.setAttribute('visibility','visible');
+  const tip=$('#ptip');tip.innerHTML=`<b>${esc(new Date(p.t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}))}</b><br>${fIn(p.inhg)} inHg · ${Math.round(p.mb)} mb`;
+  tip.style.display='block';tip.style.left=Math.min(Math.max(0,X(p.t)+12),W-tip.offsetWidth)+'px';tip.style.top='8px'};
+ s.onpointerleave=()=>{$('#ptip').style.display='none';const hl=$('#phl');if(hl)hl.setAttribute('visibility','hidden')};
+}
+document.querySelectorAll('.pbtns button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.h===PWIN)));
+const roP=new ResizeObserver(drawPressure);roP.observe($('#pchart'));
+document.querySelectorAll('.pbtns button').forEach(b=>b.onclick=()=>{PWIN=+b.dataset.h;try{localStorage.setItem('wh-pwin',String(PWIN))}catch(e){}showPressure()});
 
 
 $('#locform').onsubmit=async e=>{e.preventDefault();const q=$('#loc').value;if(!q.trim())return;R=D=null;$('#rbody').hidden=$('#dbody').hidden=true;
