@@ -99,7 +99,6 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
  <button role="tab" id="t-range" aria-selected="true">Date range</button>
  <button role="tab" id="t-day" aria-selected="false">On this day</button>
  <button role="tab" id="t-radar" aria-selected="false">Radar</button>
- <button role="tab" id="t-space" aria-selected="false">Space photo</button>
 </nav>
 
 <section class="band panel" id="p-range"><div class="wrap">
@@ -140,21 +139,7 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
  </div>
 </div></section>
 
-<style>
-.apod-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
-.apod{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:clamp(16px,3vw,32px);margin-top:20px;align-items:start}
-@media(max-width:860px){.apod{grid-template-columns:minmax(0,1fr)}}
-.apod-media{background:#05070b;border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:220px}
-.apod-media img{display:block;width:100%;height:auto;max-height:78vh;object-fit:contain}
-.apod-media iframe{display:block;width:100%;aspect-ratio:16/9;border:0}
-.apod-media a.vid{position:relative;display:block;width:100%}
-.apod-media a.vid span{position:absolute;inset:auto 12px 12px auto;background:#000c;color:#fff;padding:6px 12px;border-radius:20px;font-size:14px;font-weight:600}
-.apod h2{font-size:clamp(22px,3vw,30px);line-height:1.15;margin:0 0 4px}
-.apod .credit{font-size:14px;color:var(--mute);margin-bottom:14px}
-.apod p{margin:0 0 14px;max-width:68ch}
-.apod-links{display:flex;flex-wrap:wrap;gap:14px;font-size:14px}
-.apod-links a{color:var(--lo);font-weight:600}
-</style>
+
 <style>
 .rbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 .rbar input[type=range]{flex:1 1 220px;min-height:44px;accent-color:var(--lo)}
@@ -187,23 +172,8 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
  <div class="small mute" style="margin-top:6px">Radar: NWS NEXRAD mosaic via the Iowa Environmental Mesonet, refreshed every 5 minutes; frame times are approximate. Map © OpenStreetMap contributors.</div>
 </div></section>
 
-<section class="band panel" id="p-space" hidden><div class="wrap">
- <form class="apod-bar" id="aform">
-  <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute);font-weight:600">Date<input type="date" id="adate" min="1995-06-16"></label>
-  <button class="pri" type="submit">Show photo</button>
-  <button type="button" id="aprev" aria-label="Previous day">← Day before</button>
-  <button type="button" id="anext" aria-label="Next day">Day after →</button>
-  <button type="button" id="arand">Surprise me</button>
- </form>
- <div id="astatus" class="mute" role="status" style="margin-top:10px;min-height:24px;font-size:14px"></div>
- <div class="apod" id="apod" hidden>
-  <div class="apod-media" id="amedia"></div>
-  <div><h2 id="atitle"></h2><div class="credit" id="acredit"></div><p id="atext"></p><div class="apod-links" id="alinks"></div></div>
- </div>
-</div></section>
-
 <footer class="band small mute"><div class="wrap">
- Data: NOAA Regional Climate Centers' Applied Climate Information System (data.rcc-acis.org), the same source as the National Weather Service NOWData tool. Recent days may still be preliminary. Units: °F and inches; T = trace. Place search by Open-Meteo and Zippopotam.us. Radar from the NWS NEXRAD network via the Iowa Environmental Mesonet (mesonet.agron.iastate.edu); map tiles © OpenStreetMap contributors. Space photos from NASA's Astronomy Picture of the Day (apod.nasa.gov); image credits as shown with each photo.
+ Data: NOAA Regional Climate Centers' Applied Climate Information System (data.rcc-acis.org), the same source as the National Weather Service NOWData tool. Recent days may still be preliminary. Units: °F and inches; T = trace. Place search by Open-Meteo and Zippopotam.us. Radar from the NWS NEXRAD network via the Iowa Environmental Mesonet (mesonet.agron.iastate.edu); map tiles © OpenStreetMap contributors.
 </div></footer>
 
 <script>
@@ -281,7 +251,7 @@ async function locate(place){
  status(`${STNS.length} stations near ${place.name}. Showing ${STN.name}${recent(STN)?'':' (no longer reporting)'}.`);
  run();
 }
-const curTab=()=>['range','day','radar','space'].find(t=>$('#t-'+t).getAttribute('aria-selected')==='true')||'range';
+const curTab=()=>['range','day','radar'].find(t=>$('#t-'+t).getAttribute('aria-selected')==='true')||'range';
 function run(){const t=curTab();if(t==='day')loadDay();else if(t==='range')loadRange()}
 
 /* ---------- date range ---------- */
@@ -526,13 +496,12 @@ const roD=new ResizeObserver(drawDay);roD.observe($('#dchart'));
 
 /* ---------- wiring ---------- */
 function tab(which){
- for(const t of ['range','day','radar','space']){$('#t-'+t).setAttribute('aria-selected',t===which);$('#p-'+t).hidden=t!==which}
+ for(const t of ['range','day','radar']){$('#t-'+t).setAttribute('aria-selected',t===which);$('#p-'+t).hidden=t!==which}
  store.set('wh-tab',which);
  if(which!=='radar'&&typeof stopPlay==='function')stopPlay();
- if(which==='space'){if(!A)loadApod();return}
  if(which==='radar'){openRadar();return}
  const day=which==='day';if(STN&&(day?!D:!R))run();else if(day)drawDay();else drawRange()}
-$('#t-range').onclick=()=>tab('range');$('#t-day').onclick=()=>tab('day');$('#t-radar').onclick=()=>tab('radar');$('#t-space').onclick=()=>tab('space');
+$('#t-range').onclick=()=>tab('range');$('#t-day').onclick=()=>tab('day');$('#t-radar').onclick=()=>tab('radar');
 
 /* ---------- Radar: NEXRAD mosaic tiles from the Iowa Environmental Mesonet on a Leaflet map ---------- */
 const LEAFLET='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
@@ -611,78 +580,7 @@ $('#rplay').onclick=()=>{if(!RLAY.length)return;RTIMER?stopPlay():startPlay()};
 $('#rrefresh').onclick=()=>{if(!RMAP)return;stopPlay();addRadarLayers();rStatus('Radar refreshed.');setTimeout(()=>{if($('#rstatus').textContent==='Radar refreshed.')rStatus('')},2500)};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPlay()});
 
-/* ---------- NASA Astronomy Picture of the Day ---------- */
-/* NASA API key for the Space photo tab. Personal key from api.nasa.gov: about 1,000 requests/hour, shared by everyone using this page.
-   It is visible in the page source; that's OK for a free NASA key. If it ever gets abused, request a new one and paste it below.
-   To go back to NASA's shared key, use 'DEMO_KEY' (about 10 requests/hour per visitor). */
-const NASA_KEY='ckpkf6ffFhgBmgRgrk7KkFGGfTqznbjR6NfNpnRP';
-const APOD_FIRST='1995-06-16';
-let A=null;
-const aStatus=(m,err)=>{const s=$('#astatus');s.textContent=m||'';s.style.color=err?'var(--hi)':''};
-const apodPage=d=>`https://apod.nasa.gov/apod/ap${d.slice(2,4)}${d.slice(5,7)}${d.slice(8,10)}.html`;
-function shiftDay(s,n){const d=pd(s);d.setDate(d.getDate()+n);return ymd(d)}
-/* past days never change, so successful lookups are kept in this browser (last 60) to save NASA requests */
-const APOD_CACHE='wh-apod';
-function apodCache(){try{return JSON.parse(localStorage.getItem(APOD_CACHE)||'{}')}catch(e){return{}}}
-function apodSave(a){try{const c=apodCache();c[a.date]=a;const k=Object.keys(c).sort();while(k.length>60)delete c[k.shift()];localStorage.setItem(APOD_CACHE,JSON.stringify(c))}catch(e){}}
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
-async function getApod(q,tries=2){
- const date=(q.match(/date=([\d-]+)/)||[])[1];
- if(date){const c=apodCache()[date];if(c)return c}
- let r;
- try{r=await fetch(`https://api.nasa.gov/planetary/apod?api_key=${NASA_KEY}&thumbs=true&${q}`)}
- catch(e){r=null}
- if(r&&r.status===429)throw Object.assign(new Error('NASA’s hourly limit for this connection was reached. Try again in a bit.'),{code:429});
- /* NASA's photo service has occasional outages (502/503/504): try once more after a pause, then explain */
- if(!r||r.status>=500){
-  if(tries>1){await wait(2500);return getApod(q,tries-1)}
-  throw Object.assign(new Error('NASA’s photo service isn’t responding right now. That’s on NASA’s end and usually clears up within a few minutes to a few hours.'),{code:r?r.status:0,outage:true});
- }
- const j=await r.json().catch(()=>null);
- if(!r.ok)throw Object.assign(new Error((j&&(j.msg||j.error&&j.error.message))||`NASA returned ${r.status}`),{code:r.status});
- const out=Array.isArray(j)?j[0]:j;
- if(out&&out.date)apodSave(out);
- return out;
-}
-async function loadApod(opt){
- const today=ymd(new Date());$('#adate').max=today;
- let d=opt==='random'?null:($('#adate').value||today);
- if(d&&d<APOD_FIRST){aStatus('The archive starts June 16, 1995.',true);return}
- if(d&&d>today)d=today;
- aStatus(opt==='random'?'Picking a random day from the archive…':`Loading the picture for ${nice(d)}…`);
- try{
-  let a;
-  if(!d)a=await getApod('count=1');
-  else try{a=await getApod('date='+d)}catch(err){
-   /* NASA posts each day's photo on US Eastern time, so "today" may not be up yet (a 400 or 404, not an outage) */
-   if(d===today&&(err.code===400||err.code===404)){a=await getApod('date='+shiftDay(d,-1))}else throw err}
-  A=a;$('#adate').value=a.date;renderApod(a,d===today&&a.date!==today);
- }catch(err){
-  const link=d?apodPage(d):'https://apod.nasa.gov/apod/astropix.html';
-  const s=$('#astatus');s.style.color='var(--hi)';
-  s.innerHTML=`${esc(err.message)} <a href="${esc(link)}" target="_blank" rel="noopener" style="color:var(--lo);font-weight:600">See ${d?'this day’s':'today’s'} picture on NASA’s website →</a>`;
- }
-}
-function renderApod(a,early){
- const su=u=>/^https?:\/\//i.test(u||'')?u:apodPage(a.date);
- a={...a,url:su(a.url),hdurl:a.hdurl?su(a.hdurl):'',thumbnail_url:a.thumbnail_url?su(a.thumbnail_url):''};
- const m=$('#amedia'),img=a.media_type==='image',vid=a.media_type==='video';
- if(img)m.innerHTML=`<a href="${esc(a.hdurl||a.url)}" target="_blank" rel="noopener" title="Open full size"><img src="${esc(a.url)}" alt="${esc(a.title)}"></a>`;
- else if(vid&&/youtube\.com\/embed|player\.vimeo\.com/.test(a.url||''))m.innerHTML=`<iframe src="${esc(a.url)}" title="${esc(a.title)}" allow="fullscreen; picture-in-picture" allowfullscreen></iframe>`;
- else if(a.thumbnail_url)m.innerHTML=`<a class="vid" href="${esc(a.url||apodPage(a.date))}" target="_blank" rel="noopener"><img src="${esc(a.thumbnail_url)}" alt="${esc(a.title)}"><span>▶ Watch on NASA’s site</span></a>`;
- else m.innerHTML=`<a href="${esc(apodPage(a.date))}" target="_blank" rel="noopener" style="color:#fff;padding:40px;text-align:center">This day’s entry is interactive or a video.<br>Open it on NASA’s site →</a>`;
- $('#atitle').textContent=a.title||'Astronomy Picture of the Day';
- $('#acredit').textContent=`${nice(a.date)}${a.copyright?' · Image credit: '+a.copyright.replace(/\s+/g,' ').trim():' · NASA'}`;
- $('#atext').textContent=a.explanation||'';
- $('#alinks').innerHTML=`<a href="${esc(apodPage(a.date))}" target="_blank" rel="noopener">View on apod.nasa.gov</a>${img&&a.hdurl?`<a href="${esc(a.hdurl)}" target="_blank" rel="noopener">Full-size image</a>`:''}`;
- $('#apod').hidden=false;
- $('#anext').disabled=early||a.date>=ymd(new Date());$('#aprev').disabled=a.date<=APOD_FIRST;
- aStatus(early?'Today’s picture isn’t posted yet (NASA updates on US Eastern time), so this is yesterday’s.':'');
-}
-$('#aform').onsubmit=e=>{e.preventDefault();loadApod()};
-$('#aprev').onclick=()=>{$('#adate').value=shiftDay($('#adate').value||ymd(new Date()),-1);loadApod()};
-$('#anext').onclick=()=>{$('#adate').value=shiftDay($('#adate').value||ymd(new Date()),1);loadApod()};
-$('#arand').onclick=()=>loadApod('random');
+
 $('#locform').onsubmit=async e=>{e.preventDefault();const q=$('#loc').value;if(!q.trim())return;R=D=null;$('#rbody').hidden=$('#dbody').hidden=true;
  try{status('Looking up '+q+'…');await locate(await geocode(q))}catch(err){status(err.message,true)}};
 $('#geo').onclick=()=>{if(!navigator.geolocation){status('Location is not available in this browser.',true);return}
@@ -695,7 +593,8 @@ $('#dform').onsubmit=e=>{e.preventDefault();loadDay()};
 document.querySelectorAll('.presets button').forEach(b=>b.onclick=()=>{preset(b.dataset.p);loadRange()});
 
 preset('30');$('#ddate').value=ymd(new Date());
-{const t=store.get('wh-tab');if(t==='day'||t==='radar'||t==='space')tab(t)}
+{const t=store.get('wh-tab');if(t==='day'||t==='radar')tab(t)}
+try{localStorage.removeItem('wh-apod')}catch(e){} /* clear photos saved by the old Space photo tab */
 const saved=store.get('wh-loc');
 if(saved){$('#loc').value=saved;$('#locform').requestSubmit()}
 else{$('#welcome').hidden=false}
