@@ -41,6 +41,9 @@ button{cursor:pointer;font-weight:600}button.pri{background:var(--acc);color:var
 .nowrow{align-items:end}
 #nowbar{background:var(--card);border-radius:10px;padding:10px 14px;min-width:min(260px,100%)}
 #nowbar b{display:block;font-size:26px;font-weight:800;line-height:1.15;white-space:nowrap}#nowbar span{font-size:13px;color:var(--mute)}
+#moonbar{background:var(--card);border-radius:10px;padding:10px 14px;min-width:min(260px,100%)}
+.moonrow{display:flex;gap:12px;align-items:center}.moonrow svg{flex:none}
+#moonbar b{display:block;font-size:20px;font-weight:800;line-height:1.2}#moonbar span{font-size:13px;color:var(--mute)}
 .welcome{margin-top:14px;padding:12px 16px;border-radius:10px;background:var(--card);border-left:4px solid var(--lo);max-width:720px}
 .welcome[hidden]{display:none}
 #status{min-height:24px;margin-top:10px;font-size:14px}#status.err{color:var(--hi)}
@@ -54,7 +57,8 @@ button{cursor:pointer;font-weight:600}button.pri{background:var(--acc);color:var
   <button type="button" id="geo">Use my location</button>
  </form>
  <div class="row nowrow"><label>Station<select id="station" disabled><option>Search a location first</option></select></label>
-  <div class="tile" id="nowbar" hidden><b>…</b><span>Today, live from the National Weather Service</span></div></div>
+  <div class="tile" id="nowbar" hidden><b>…</b><span>Today, live from the National Weather Service</span></div>
+  <div class="tile" id="moonbar"></div></div>
  <div id="welcome" class="welcome" hidden><b>Where should we look?</b> Type a city and state (like “Denver, CO”) or a ZIP code and press <b>Find stations</b>, or tap <b>Use my location</b>. The page remembers your choice for next time.</div>
  <div id="status" class="mute" role="status"></div>
 </div></header>
@@ -75,6 +79,7 @@ button{cursor:pointer;font-weight:600}button.pri{background:var(--acc);color:var
 .cmp{display:grid;gap:10px;margin:-8px 0 18px;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr) minmax(0,1fr)}
 .cmp.has-now{grid-template-columns:minmax(0,1fr) minmax(0,2.4fr) minmax(0,1fr) minmax(0,1fr)}
 #trendtile{overflow-x:auto}
+.dmoon{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:15px}.dmoon:empty{display:none}.dmoon .mute{font-size:13px}
 .ekey{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:14px;color:var(--mute);margin:-6px 0 22px;padding:10px 14px;border:1px solid var(--line);border-radius:10px}
 .ekey b{color:var(--ink);font-weight:600}.ekey span{white-space:nowrap}
 #dtiles{grid-template-columns:repeat(7,minmax(0,1fr))}
@@ -125,6 +130,7 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
   <label>Date<input type="date" id="ddate"></label>
   <button class="pri" type="submit">Show every year</button>
  </form>
+ <div id="dmoon" class="dmoon"></div>
  <div id="dbody" hidden>
   <div class="tiles" id="dtiles"></div>
   <div class="cmp" id="dcmp"></div>
@@ -192,7 +198,7 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
 </div></section>
 
 <footer class="band small mute"><div class="wrap">
- Data: NOAA Regional Climate Centers' Applied Climate Information System (data.rcc-acis.org), the same source as the National Weather Service NOWData tool. Recent days may still be preliminary. Units: °F and inches; T = trace. Place search by Open-Meteo and Zippopotam.us. Radar from the NWS NEXRAD network via the Iowa Environmental Mesonet (mesonet.agron.iastate.edu); map tiles © OpenStreetMap contributors.
+ Data: NOAA Regional Climate Centers' Applied Climate Information System (data.rcc-acis.org), the same source as the National Weather Service NOWData tool. Recent days may still be preliminary. Units: °F and inches; T = trace. Place search by Open-Meteo and Zippopotam.us. Radar from the NWS NEXRAD network via the Iowa Environmental Mesonet (mesonet.agron.iastate.edu); map tiles © OpenStreetMap contributors. Moon phases and moonrise/moonset are calculated on your device using standard astronomical formulas (Meeus).
 </div></footer>
 
 <script>
@@ -210,6 +216,99 @@ const fP=v=>v==null?'—':(v>0&&v<0.005?'T':v.toFixed(2));
 const fS=v=>v==null?'—':(v>0&&v<0.05?'T':v.toFixed(1));
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 const status=(m,err)=>{const s=$('#status');s.textContent=m||'';s.className=err?'err':'mute'};
+/* ---------- Moon: phase, illumination, rise/set, next phases. All computed on the device, no outside service.
+   Sun and Moon positions use the main terms from Jean Meeus, "Astronomical Algorithms" (ch. 25 and 47); the
+   rise/set approach follows SunCalc by Vladimir Agafonkin (BSD). Phase times agree with published values to within a few minutes. */
+const MOON=(()=>{
+ const PI=Math.PI,rad=PI/180,sin=Math.sin,cos=Math.cos,tan=Math.tan,asin=Math.asin,atan=Math.atan2,dayMs=864e5,J1970=2440588,J2000=2451545,e=rad*23.4397;
+ const toDays=d=>d.valueOf()/dayMs-0.5+J1970-J2000;
+ const norm=x=>((x%360)+360)%360;
+ /* apparent solar longitude, equinox of date (Meeus ch. 25), so it matches the Moon's reference frame */
+ function sunLon(d){const T=d/36525,L0=280.46646+36000.76983*T+0.0003032*T*T,M=rad*(357.52911+35999.05029*T-0.0001537*T*T);
+  const C=(1.914602-0.004817*T-0.000014*T*T)*sin(M)+(0.019993-0.000101*T)*sin(2*M)+0.000289*sin(3*M);return norm(L0+C-0.00569)}
+ function moonEcl(d){
+  const T=d/36525,Lp=218.3164477+481267.88123421*T,D=rad*(297.8501921+445267.1114034*T),M=rad*(357.5291092+35999.0502909*T),
+   Mp=rad*(134.9633964+477198.8675055*T),F=rad*(93.2720950+483202.0175233*T),E=1-0.002516*T;
+  const lon=Lp+6.288774*sin(Mp)+1.274027*sin(2*D-Mp)+0.658314*sin(2*D)+0.213618*sin(2*Mp)-0.185116*E*sin(M)-0.114332*sin(2*F)
+   +0.058793*sin(2*D-2*Mp)+0.057066*E*sin(2*D-M-Mp)+0.053322*sin(2*D+Mp)+0.045758*E*sin(2*D-M)-0.040923*E*sin(M-Mp)
+   -0.034720*sin(D)-0.030383*E*sin(M+Mp)+0.015327*sin(2*D-2*F)-0.012528*sin(Mp+2*F)+0.010980*sin(Mp-2*F)+0.010675*sin(4*D-Mp)
+   +0.010034*sin(3*Mp)+0.008548*sin(4*D-2*Mp)-0.007888*E*sin(2*D+M-Mp)-0.006766*E*sin(2*D+M)-0.005163*sin(D-Mp);
+  const lat=5.128122*sin(F)+0.280602*sin(Mp+F)+0.277693*sin(Mp-F)+0.173237*sin(2*D-F)+0.055413*sin(2*D-Mp+F)+0.046271*sin(2*D-Mp-F)
+   +0.032573*sin(2*D+F)+0.017198*sin(2*Mp+F);
+  const dist=385000.56-20905.355*cos(Mp)-3699.111*cos(2*D-Mp)-2955.968*cos(2*D)-569.925*cos(2*Mp)+48.888*E*cos(M);
+  return{lon:norm(lon),lat,dist};
+ }
+ /* elongation: 0 = new, 90 = first quarter, 180 = full, 270 = last quarter */
+ function elong(date){const d=toDays(date);return norm(moonEcl(d).lon-sunLon(d))}
+ function illum(date){
+  const d=toDays(date),m=moonEcl(d),el=norm(m.lon-sunLon(d));
+  const cpsi=cos(rad*m.lat)*cos(rad*el);
+  return{fraction:(1-cpsi)/2,age:el/360,elong:el};
+ }
+ function name(age){
+  const w=0.034; /* about one day either side of the exact moment */
+  if(age<w||age>1-w)return 0; if(Math.abs(age-0.25)<w)return 2; if(Math.abs(age-0.5)<w)return 4; if(Math.abs(age-0.75)<w)return 6;
+  return age<0.25?1:age<0.5?3:age<0.75?5:7;
+ }
+ const NAMES=['New moon','Waxing crescent','First quarter','Waxing gibbous','Full moon','Waning gibbous','Last quarter','Waning crescent'];
+ const EMOJI=['🌑','🌒','🌓','🌔','🌕','🌖','🌗','🌘'];
+ /* next time the elongation reaches target degrees (0 new, 90, 180 full, 270) after `from` */
+ function next(target,from){
+  const off=t=>norm(elong(t)-target); /* climbs from 0 to 360, then wraps back to 0 at the target */
+  let a=new Date(from),pa=off(a),step=6*36e5;
+  for(let i=0;i<130;i++){const b=new Date(a.valueOf()+step),pb=off(b);
+   if(pb<pa){let lo=a.valueOf(),hi=b.valueOf();for(let k=0;k<30;k++){const mid=(lo+hi)/2;if(off(new Date(mid))>180)lo=mid;else hi=mid}return new Date((lo+hi)/2)}
+   a=b;pa=pb}
+  return null;
+ }
+ /* moonrise / moonset for the local calendar day of `date` at lat/lng (browser time zone) */
+ function radec(d){const m=moonEcl(d),l=rad*m.lon,b=rad*m.lat;
+  return{ra:atan(sin(l)*cos(e)-tan(b)*sin(e),cos(l)),dec:asin(sin(b)*cos(e)+cos(b)*sin(e)*sin(l)),dist:m.dist}}
+ function alt(date,lat,lng){
+  const d=toDays(date),c=radec(d),H=rad*(280.16+360.9856235*d)-rad*-lng-c.ra,phi=rad*lat;
+  const h=asin(sin(phi)*sin(c.dec)+cos(phi)*cos(c.dec)*cos(H));
+  const par=asin(6378.14/c.dist); /* standard moonrise altitude: 0.7275 x parallax minus 34' refraction */
+  return h-(0.7275*par-rad*0.5667);
+ }
+ function times(date,lat,lng){
+  const t=new Date(date);t.setHours(0,0,0,0);
+  const at=h=>new Date(t.valueOf()+h*36e5);
+  let h0=alt(t,lat,lng),rise,set,ye=0;
+  for(let i=1;i<=24;i+=2){
+   const h1=alt(at(i),lat,lng),h2=alt(at(i+1),lat,lng),a=(h0+h2)/2-h1,b=(h2-h0)/2,xe=-b/(2*a);ye=(a*xe+b)*xe+h1;
+   const dd=b*b-4*a*h1;let roots=0,x1=0,x2=0;
+   if(dd>=0){const dx=Math.sqrt(dd)/(Math.abs(a)*2);x1=xe-dx;x2=xe+dx;if(Math.abs(x1)<=1)roots++;if(Math.abs(x2)<=1)roots++;if(x1<-1)x1=x2}
+   if(roots===1){if(h0<0)rise=i+x1;else set=i+x1}
+   else if(roots===2){rise=i+(ye<0?x2:x1);set=i+(ye<0?x1:x2)}
+   if(rise!=null&&set!=null)break;h0=h2;
+  }
+  const r={};if(rise!=null)r.rise=at(rise);if(set!=null)r.set=at(set);if(rise==null&&set==null)r[ye>0?'alwaysUp':'alwaysDown']=true;return r;
+ }
+ function phaseOf(date){const i=illum(date),n=name(i.age);return{...i,idx:n,name:NAMES[n],emoji:EMOJI[n],waxing:i.age<0.5}}
+ return{phaseOf,next,times,NAMES,EMOJI};
+})();
+
+/* draws the moon's lit shape as seen from the Northern Hemisphere (lit on the right while waxing) */
+function moonSvg(ph,size){
+ const r=size/2-1.5,c=size/2,k=Math.min(1,Math.max(0,ph.fraction)),rx=Math.abs(1-2*k)*r;
+ const outer=ph.waxing?1:0,inner=(k<0.5)===ph.waxing?0:1;
+ const lit=k<0.005?'':`<path d="M${c},${c-r} A${r},${r} 0 0 ${outer} ${c},${c+r} A${rx.toFixed(2)},${r} 0 0 ${inner} ${c},${c-r} Z" fill="#f3efe2"/>`;
+ return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="${c}" cy="${c}" r="${r}" fill="#2b313b" stroke="#8a93a0" stroke-width="1"/>${lit}</svg>`;
+}
+const tShort=d=>d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+const dShort=d=>d.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'});
+function moonCard(){
+ const el=$('#moonbar');if(!el)return;
+ const now=new Date(),ph=MOON.phaseOf(now),nf=MOON.next(180,now),nn=MOON.next(0,now);
+ let rs='Search a location for moonrise and moonset.';
+ if(PLACE){const t=MOON.times(now,PLACE.lat,PLACE.lon);
+  const ev=[];if(t.rise)ev.push(['Rises',t.rise]);if(t.set)ev.push(['Sets',t.set]);ev.sort((a,b)=>a[1]-b[1]);
+  rs=t.alwaysUp?'Up all day today':t.alwaysDown?'Below the horizon all day today':ev.map(e=>`${e[0]} ${tShort(e[1])}`).join(' · ')}
+ const nx=[['Full',nf],['New',nn]].filter(x=>x[1]).sort((a,b)=>a[1]-b[1]).map(x=>`${x[0]} ${dShort(x[1])}`).join(' · ');
+ el.innerHTML=`<div class="moonrow">${moonSvg(ph,48)}<div><b>${esc(ph.name)}</b><span>${Math.round(ph.fraction*100)}% lit · ${esc(rs)}<br>Next: ${esc(nx)}</span></div></div>`;
+ el.title=`Moon age ${(ph.age*29.53).toFixed(1)} days`;
+}
+
 
 const STATES={al:'alabama',ak:'alaska',az:'arizona',ar:'arkansas',ca:'california',co:'colorado',ct:'connecticut',de:'delaware',fl:'florida',ga:'georgia',hi:'hawaii',id:'idaho',il:'illinois',in:'indiana',ia:'iowa',ks:'kansas',ky:'kentucky',la:'louisiana',me:'maine',md:'maryland',ma:'massachusetts',mi:'michigan',mn:'minnesota',ms:'mississippi',mo:'missouri',mt:'montana',ne:'nebraska',nv:'nevada',nh:'new hampshire',nj:'new jersey',nm:'new mexico',ny:'new york',nc:'north carolina',nd:'north dakota',oh:'ohio',ok:'oklahoma',or:'oregon',pa:'pennsylvania',ri:'rhode island',sc:'south carolina',sd:'south dakota',tn:'tennessee',tx:'texas',ut:'utah',vt:'vermont',va:'virginia',wa:'washington',wv:'west virginia',wi:'wisconsin',wy:'wyoming',dc:'district of columbia',pr:'puerto rico'};
 
@@ -263,6 +362,7 @@ function fillStations(){
 async function locate(place){
  PLACE=place;$('#welcome').hidden=true;status(`Finding stations near ${place.name}…`);
  fillNow('nowbar',false);
+ moonCard();
  if(typeof radarPlace==='function')radarPlace();
  STNS=await findStations(place.lat,place.lon);fillStations();
  if(!STN){status(`No NOAA temperature stations found near ${place.name}.`,true);return}
@@ -398,7 +498,16 @@ async function loadDay(){
  }catch(err){status('Could not load data: '+err.message,true)}
 }
 function best(rows,k,f){return rows.filter(x=>x[k]!=null&&(k!=='p'&&k!=='sn'||x[k]>0)).reduce((a,b)=>!a||f(b[k],a[k])?b:a,null)}
+/* moon at local noon on a YYYY-MM-DD date */
+const moonAt=ds=>{const [y,m,d]=ds.split('-').map(Number);return MOON.phaseOf(new Date(y,m-1,d,12))};
+const moonCell=ds=>{const m=moonAt(ds);return `<td title="${m.name}, ${Math.round(m.fraction*100)}% lit" style="text-align:center">${m.emoji}</td>`};
+function dayMoon(){
+ const v=$('#ddate').value;if(!v){$('#dmoon').innerHTML='';return}
+ const m=moonAt(v);
+ $('#dmoon').innerHTML=`${moonSvg(m,30)}<span><b>${esc(nice(v))}:</b> ${esc(m.name)}, ${Math.round(m.fraction*100)}% lit <span class="mute">(at noon)</span></span>`;
+}
 function renderDay(){
+ dayMoon();
  const r=D.rows;$('#dbody').hidden=false;
  const rec={hh:best(r,'hi',(a,b)=>a>b),lh:best(r,'hi',(a,b)=>a<b),hl:best(r,'lo',(a,b)=>a>b),ll:best(r,'lo',(a,b)=>a<b),p:best(r,'p',(a,b)=>a>b),sn:best(r,'sn',(a,b)=>a>b)};
  D.rec=rec;const yr=x=>x?' · '+x.y:'';
@@ -416,8 +525,8 @@ function renderDay(){
   if(row&&(row.hi!=null||row.lo!=null))fillTrend({hiS:row.hi,loS:row.lo},selY,false);
   else $('#trendtile').innerHTML=`<span>No readings for ${esc(nice($('#ddate').value))} at this station, so there is nothing to compare.</span>`}
  const isRec=(x,k)=>Object.values(rec).some(v=>v===x)&&((k==='hi'&&(x===rec.hh||x===rec.lh))||(k==='lo'&&(x===rec.hl||x===rec.ll))||(k==='p'&&x===rec.p)||(k==='sn'&&x===rec.sn));
- $('#dtable').innerHTML='<thead><tr><th>Year</th><th>High</th><th>Low</th><th>Precip</th><th>Snow</th></tr></thead><tbody>'+r.slice().reverse().filter(x=>x.hi!=null||x.lo!=null||x.p!=null).map(x=>
-  `<tr><td>${x.y}</td><td class="hi${isRec(x,'hi')?' rec':''}">${fT(x.hi)}</td><td class="lo${isRec(x,'lo')?' rec':''}">${fT(x.lo)}</td><td class="pc${isRec(x,'p')?' rec':''}">${fP(x.p)}</td><td class="${isRec(x,'sn')?'rec':''}">${fS(x.sn)}</td></tr>`).join('')+'</tbody>';
+ $('#dtable').innerHTML='<thead><tr><th>Year</th><th>High</th><th>Low</th><th>Precip</th><th>Snow</th><th>Moon</th></tr></thead><tbody>'+r.slice().reverse().filter(x=>x.hi!=null||x.lo!=null||x.p!=null).map(x=>
+  `<tr><td>${x.y}</td><td class="hi${isRec(x,'hi')?' rec':''}">${fT(x.hi)}</td><td class="lo${isRec(x,'lo')?' rec':''}">${fT(x.lo)}</td><td class="pc${isRec(x,'p')?' rec':''}">${fP(x.p)}</td><td class="${isRec(x,'sn')?'rec':''}">${fS(x.sn)}</td>${moonCell(x.d)}</tr>`).join('')+'</tbody>';
  drawDay();
 }
 /* live "today" tile from api.weather.gov */
@@ -507,7 +616,7 @@ function drawDay(){
  for(let y=Math.ceil(y0/st)*st;y<=y1;y+=st)g+=`<text x="${X(y)}" y="${H-6}" text-anchor="middle" font-size="12" fill="var(--mute)">${y}</text>`;
  s.innerHTML=g;
  s.onpointermove=ev=>{const b=s.getBoundingClientRect(),px=ev.clientX-b.left;const yy=y0+Math.round((px-L)/w*(y1-y0));const x=r.reduce((a,c)=>Math.abs(c.y-yy)<Math.abs(a.y-yy)?c:a,r[0]);
-  const t=$('#dtip');t.innerHTML=`<b>${x.y}</b><br><span class="hi">High ${fT(x.hi)}</span> · <span class="lo">Low ${fT(x.lo)}</span><br><span class="pc">Precip ${fP(x.p)}″</span>${x.sn?` · Snow ${fS(x.sn)}″`:''}`;
+  const t=$('#dtip');t.innerHTML=`<b>${x.y}</b><br><span class="hi">High ${fT(x.hi)}</span> · <span class="lo">Low ${fT(x.lo)}</span><br><span class="pc">Precip ${fP(x.p)}″</span>${x.sn?` · Snow ${fS(x.sn)}″`:''}<br>${(m=>`${m.emoji} ${m.name}`)(moonAt(x.d))}`;
   t.style.display='block';t.style.left=Math.min(Math.max(0,X(x.y)+12),W-t.offsetWidth)+'px';t.style.top='8px'};
  s.onpointerleave=()=>{$('#dtip').style.display='none'};
 }
@@ -699,6 +808,8 @@ $('#dform').onsubmit=e=>{e.preventDefault();loadDay()};
 document.querySelectorAll('.presets button').forEach(b=>b.onclick=()=>{preset(b.dataset.p);loadRange()});
 
 preset('30');$('#ddate').value=ymd(new Date());
+dayMoon();$('#ddate').addEventListener('input',dayMoon);
+moonCard();setInterval(moonCard,10*6e4);
 {const t=store.get('wh-tab');if(t==='day'||t==='radar')tab(t)}
 try{localStorage.removeItem('wh-apod')}catch(e){} /* clear photos saved by the old Space photo tab */
 const saved=store.get('wh-loc');
