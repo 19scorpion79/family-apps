@@ -186,12 +186,23 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;color:var(--mute
  .ptrend b{font-size:clamp(24px,3vw,30px);font-weight:800;white-space:nowrap}
  .ptrend .tag{font-weight:700;font-size:17px}
  .pfig{min-height:240px}
+ .pkey{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:10px}
+ .pkey i{display:inline-block;width:18px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle}
+ .palert{flex-basis:100%;border-left:4px solid;padding:6px 10px;background:var(--card);border-radius:6px;font-size:14px}
+ .ptrend .palert b{font-size:15px;font-weight:700;white-space:normal}
  </style>
  <div class="pwrap" id="pwrap">
   <div class="phead"><h2 style="margin:0">Barometric pressure</h2>
    <div class="pbtns" role="group" aria-label="Pressure time range"><button type="button" data-h="3">3 h</button><button type="button" data-h="6">6 h</button><button type="button" data-h="12">12 h</button><button type="button" data-h="24">24 h</button></div></div>
   <div class="ptrend" id="ptrend"><span class="mute">Search a location above to see pressure readings.</span></div>
   <div class="fig pfig" id="pfig"><svg id="pchart" role="img" aria-label="Barometric pressure over time"></svg><div class="tip" id="ptip"></div></div>
+  <div class="pkey" aria-label="Pressure color key">
+   <span><i style="background:var(--lo)"></i>Normal</span>
+   <span><i style="background:#12a37a"></i>Rising quickly: up 0.11+ in 3 h</span>
+   <span><i style="background:#e8a10c"></i>Falling quickly: down 0.11–0.18 in 3 h, low moving in, winds building</span>
+   <span><i style="background:#e5484d"></i>Falling rapidly: down 0.06+ in 1 h or 0.18+ in 3 h, front or strong storm close</span>
+   <span><i style="background:#9b5de5"></i>Bomb-cyclone pace: down 0.71+ in 24 h, explosively strengthening storm</span>
+  </div>
   <div class="small mute" id="psrc" style="margin-top:6px"></div>
  </div>
  <div class="small mute" style="margin-top:6px">Radar: NWS NEXRAD mosaic via the Iowa Environmental Mesonet, refreshed every 5 minutes; frame times are approximate. Map © OpenStreetMap contributors.</div>
@@ -709,7 +720,7 @@ $('#rplay').onclick=()=>{if(!RLAY.length)return;RTIMER?stopPlay():startPlay()};
 $('#rrefresh').onclick=()=>{if(!RMAP)return;stopPlay();addRadarLayers();loadPressure(true);rStatus('Radar refreshed.');setTimeout(()=>{if($('#rstatus').textContent==='Radar refreshed.')rStatus('')},2500)};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPlay()});
 
-/* ---------- Barometric pressure: last 24 h of readings from the nearest NWS observation station ---------- */
+/* ---------- Barometric pressure: last 48 h of readings (graph shows up to 24 h) from the nearest NWS observation station ---------- */
 const PA_INHG=3386.389;
 let PRES=null,PWIN=6;
 try{const w=+localStorage.getItem('wh-pwin');if([3,6,12,24].includes(w))PWIN=w}catch(e){}
@@ -718,7 +729,7 @@ async function fetchPressure(pl){
  const pt=await getJ(`https://api.weather.gov/points/${pl.lat.toFixed(4)},${pl.lon.toFixed(4)}`);
  const sts=await getJ(pt.properties.observationStations);
  const st=sts.features[0].properties;
- const start=new Date(Date.now()-24.5*36e5).toISOString();
+ const start=new Date(Date.now()-48.5*36e5).toISOString();
  const obs=await getJ(`https://api.weather.gov/stations/${st.stationIdentifier}/observations?start=${encodeURIComponent(start)}`);
  const seen=new Set(),pts=[];
  for(const f of obs.features){
@@ -739,34 +750,66 @@ async function loadPressure(force){
  try{PRES=await fetchPressure(PLACE)}catch(e){PRES=null;$('#ptrend').innerHTML='<span class="mute">Pressure readings are unavailable right now.</span>';$('#psrc').textContent='';drawPressure();return}
  showPressure();
 }
-/* 3-hour pressure tendency, the usual forecasting measure: latest reading vs. the one closest to 3 hours earlier */
-function tendency(pts){
- if(pts.length<2)return null;
- const last=pts[pts.length-1],target=last.t-3*36e5;
- let ref=pts[0];for(const p of pts)if(Math.abs(p.t-target)<Math.abs(ref.t-target))ref=p;
- if(ref===last)return null;
- const d=last.inhg-ref.inhg,hrs=(last.t-ref.t)/36e5,a=Math.abs(d);
- const word=a<0.02?'Steady':(d>0?'Rising':'Falling')+(a>=0.08?' quickly':'');
- const icon=a<0.02?'→':d>0?'↗':'↘';
- return{d,hrs,word,icon};
+/* Trend rules (inHg). 3-hour bands follow the standard marine wording (slowly/falling/quickly/very rapidly);
+   1 hour at 0.06+ is the NWS "pressure falling rapidly" rate; 24 hours at 0.71+ (24 mb) is used here as a rough
+   "bomb cyclone" pace. Officially bombogenesis is measured at a storm's center and scaled by latitude. */
+const PLV={
+ normal:{c:'var(--lo)',t:'Normal'},
+ rise:{c:'#12a37a',t:'Rising quickly'},
+ quick:{c:'#e8a10c',t:'Falling quickly'},
+ rapid:{c:'#e5484d',t:'Falling rapidly'},
+ bomb:{c:'#9b5de5',t:'Bomb-cyclone pace'}};
+/* pressure at time t, interpolated between the readings around it (null if there is no reading close enough) */
+function presAt(pts,t){
+ let lo=0,hi=pts.length-1;if(!pts.length||t<pts[0].t-6e5||t>pts[hi].t+6e5)return null;
+ for(const p of pts)if(Math.abs(p.t-t)<=6e5)return p.inhg;
+ while(hi-lo>1){const m=(lo+hi)>>1;if(pts[m].t<=t)lo=m;else hi=m}
+ const A=pts[lo],B=pts[hi];if(!(A.t<=t&&t<=B.t)||B.t-A.t>2.5*36e5)return null;
+ return A.inhg+(B.inhg-A.inhg)*(t-A.t)/(B.t-A.t);
 }
+function classify(pts){
+ return pts.map(p=>{
+  const ch=h=>{const v=presAt(pts,p.t-h*36e5);return v==null?null:p.inhg-v};
+  const d1=ch(1),d3=ch(3),d24=ch(24);
+  let lv='normal',why='';
+  if(d24!=null&&d24<=-0.71){lv='bomb';why='down 0.71+ inHg in 24 hours'}
+  else if(d1!=null&&d1<=-0.06){lv='rapid';why='down 0.06+ inHg in 1 hour (NWS "falling rapidly")'}
+  else if(d3!=null&&d3<-0.18){lv='rapid';why='down more than 0.18 inHg in 3 hours'}
+  else if(d3!=null&&d3<=-0.11){lv='quick';why='down 0.11–0.18 inHg in 3 hours'}
+  else if(d3!=null&&d3>=0.11){lv='rise';why='up 0.11+ inHg in 3 hours'}
+  return{...p,d1,d3,d24,lv,why};
+ });
+}
+/* plain-language 3-hour tendency for the headline */
+function trendWord(d3){
+ const a=Math.abs(d3);if(a<0.02)return'Steady';
+ const dir=d3>0?'Rising':'Falling';
+ return a<0.05?dir+' slowly':a<0.11?dir:a<=0.18?dir+' quickly':dir+' very rapidly';
+}
+const sgn=v=>(v>=0?'+':'−')+fIn(Math.abs(v));
 function showPressure(){
  document.querySelectorAll('.pbtns button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.h===PWIN)));
  const P=PRES;
  if(!P||!P.pts.length){$('#ptrend').innerHTML='<span class="mute">No pressure readings in the last day from the nearest station.</span>';$('#psrc').textContent='';drawPressure();return}
- const last=P.pts[P.pts.length-1],tn=tendency(P.pts.filter(p=>p.t>=last.t-4*36e5));
+ if(!P.cls)P.cls=classify(P.pts);
+ const last=P.cls[P.cls.length-1];
  const at=new Date(last.t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
  let tr='';
- if(tn){const span=Math.abs(tn.hrs-3)<0.5?'3 hours':`${tn.hrs.toFixed(1)} hours`;
-  tr=`<span class="tag ${tn.word==='Steady'?'':tn.d>0?'hi':'lo'}">${tn.icon} ${tn.word}</span><span class="mute">${tn.d>=0?'+':'−'}${fIn(Math.abs(tn.d))} inHg in the last ${span}</span>`}
- $('#ptrend').innerHTML=`<b>${fIn(last.inhg)} inHg</b>${tr}<span class="mute">${Math.round(last.mb)} mb · ${esc(P.id)} at ${esc(at)}</span>`;
+ if(last.d3!=null){
+  const w=trendWord(last.d3),col=last.lv!=='normal'?PLV[last.lv].c:w==='Steady'?'var(--ink)':last.d3>0?'var(--hi)':'var(--lo)';
+  const icon=w==='Steady'?'→':last.d3>0?'↗':'↘';
+  tr=`<span class="tag" style="color:${col}">${icon} ${w}</span><span class="mute">${sgn(last.d3)} inHg in the last 3 hours${last.d1!=null?` · ${sgn(last.d1)} in the last hour`:''}</span>`;
+ }
+ const alert=last.lv!=='normal'?`<div class="palert" style="border-color:${PLV[last.lv].c}"><b style="color:${PLV[last.lv].c}">${PLV[last.lv].t}:</b> ${esc(last.why)}.</div>`:'';
+ $('#ptrend').innerHTML=`<b>${fIn(last.inhg)} inHg</b>${tr}<span class="mute">${Math.round(last.mb)} mb · ${esc(P.id)} at ${esc(at)}</span>${alert}`;
  $('#psrc').textContent=`Readings from ${P.name} (${P.id}), via the National Weather Service. Airport stations usually report about once an hour.`;
  drawPressure();
 }
 function drawPressure(){
  const s=$('#pchart');if(!s)return;const W=s.clientWidth,H=s.clientHeight;if(!W)return;
  const now=Date.now(),t0=now-PWIN*36e5;
- const pts=PRES?PRES.pts.filter(p=>p.t>=t0):[];
+ if(PRES&&!PRES.cls)PRES.cls=classify(PRES.pts);
+ const pts=PRES?PRES.cls.filter(p=>p.t>=t0):[];
  const msg=m=>`<text x="${W/2}" y="${H/2}" text-anchor="middle" font-size="14" fill="var(--mute)">${m}</text>`;
  if(!PRES){s.innerHTML='';return}
  if(pts.length<2){s.innerHTML=msg(pts.length?'Only one reading in this window. Try a longer range.':'No readings in this window. Try a longer range.');return}
@@ -780,14 +823,17 @@ function drawPressure(){
  const k=W<520?3:5;
  for(let j=0;j<=k;j++){const t=t0+j*(now-t0)/k;const lab=new Date(t).toLocaleTimeString([],{hour:'numeric',minute:PWIN<=3?'2-digit':undefined});
   g+=`<text x="${X(t)}" y="${H-6}" text-anchor="${j===0?'start':j===k?'end':'middle'}" font-size="12" fill="var(--mute)">${lab}</text>`}
- g+=`<path d="M${pts.map(p=>X(p.t).toFixed(1)+','+Y(p.inhg).toFixed(1)).join('L')}" fill="none" stroke="var(--lo)" stroke-width="2.4" stroke-linejoin="round"/>`;
- pts.forEach(p=>g+=`<circle cx="${X(p.t)}" cy="${Y(p.inhg)}" r="${pts.length>40?2:3.2}" fill="var(--lo)"/>`);
+ if(29.92>lo&&29.92<hi)g+=`<line x1="${L}" x2="${W-R}" y1="${Y(29.92)}" y2="${Y(29.92)}" stroke="var(--mute)" stroke-dasharray="5 4" opacity=".7"/><text x="${W-R-4}" y="${Y(29.92)-5}" text-anchor="end" font-size="11" fill="var(--mute)">29.92 average sea-level</text>`;
+ /* each segment takes the color of the trend reached at its right-hand reading; gaps over 2.5 h are left open */
+ for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i];if(b.t-a.t>2.5*36e5)continue;
+  g+=`<line x1="${X(a.t).toFixed(1)}" y1="${Y(a.inhg).toFixed(1)}" x2="${X(b.t).toFixed(1)}" y2="${Y(b.inhg).toFixed(1)}" stroke="${PLV[b.lv].c}" stroke-width="${b.lv==='normal'?2.4:3.4}" stroke-linecap="round"/>`}
+ pts.forEach(p=>g+=`<circle cx="${X(p.t)}" cy="${Y(p.inhg)}" r="${(pts.length>40?2:3.2)+(p.lv==='normal'?0:0.8)}" fill="${PLV[p.lv].c}"/>`);
  g+=`<line id="phl" y1="${T}" y2="${T+h}" stroke="var(--mute)" stroke-dasharray="3 3" visibility="hidden"/>`;
  s.innerHTML=g;
  s.onpointermove=ev=>{const b=s.getBoundingClientRect(),t=t0+(ev.clientX-b.left-L)/w*(now-t0);
   const p=pts.reduce((a,c)=>Math.abs(c.t-t)<Math.abs(a.t-t)?c:a,pts[0]);
   const hl=$('#phl');hl.setAttribute('x1',X(p.t));hl.setAttribute('x2',X(p.t));hl.setAttribute('visibility','visible');
-  const tip=$('#ptip');tip.innerHTML=`<b>${esc(new Date(p.t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}))}</b><br>${fIn(p.inhg)} inHg · ${Math.round(p.mb)} mb`;
+  const tip=$('#ptip');tip.innerHTML=`<b>${esc(new Date(p.t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}))}</b><br>${fIn(p.inhg)} inHg · ${Math.round(p.mb)} mb${p.d1!=null||p.d3!=null?`<br><span class="mute">${p.d1!=null?'1 h '+sgn(p.d1):''}${p.d1!=null&&p.d3!=null?' · ':''}${p.d3!=null?'3 h '+sgn(p.d3):''}</span>`:''}${p.lv!=='normal'?`<br><b style="color:${PLV[p.lv].c}">${PLV[p.lv].t}</b>`:''}`;
   tip.style.display='block';tip.style.left=Math.min(Math.max(0,X(p.t)+12),W-tip.offsetWidth)+'px';tip.style.top='8px'};
  s.onpointerleave=()=>{$('#ptip').style.display='none';const hl=$('#phl');if(hl)hl.setAttribute('visibility','hidden')};
 }
